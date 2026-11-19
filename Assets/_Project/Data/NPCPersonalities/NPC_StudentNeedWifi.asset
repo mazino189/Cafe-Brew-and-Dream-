@@ -11,6 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: eddfe4db0ef63aa4789b1ef4ef007dcd, type: 3}
   m_Name: NPC_StudentNeedWifi
+  m_EditorClassIdentifier: Assembly-CSharp::BrewAndDream.UnityBridge.NPCPersonalitySO
   archetypeId: StudentNeedWifi
   archetypeName: "Sinh vi\xEAn c\u1EA7n Wifi & \u1ED4 \u0111i\u1EC7n"
   archetypeType: 0
@@ -27,8 +28,6 @@ MonoBehaviour:
     aroma: 0.4
     novelty: 0.2
   tasteTolerance: 0.45
-  favoriteRecipeIds:
-  - Recipe_BacXiu
   expectedBudgetVND: 25000
   priceSensitivityBeta: 1.8
   weights:
@@ -41,6 +40,3 @@ MonoBehaviour:
   socialType: 0
   baseReviewProbability: 0.4
   reputationImpactMultiplier: 1
-  visitsToUnlockMiniQuest: 5
-  yarnDialogueNodeName: NPC_StudentNeedWifi_Intro
-

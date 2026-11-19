@@ -11,9 +11,10 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: ed74f5b278a1e514994afef00fa9b2cb, type: 3}
   m_Name: Recipe_BacXiu
+  m_EditorClassIdentifier: 
   recipeId: Recipe_BacXiu
-  drinkName: "B\u1EA1c X\u1EC9u 3 T\u1EA7ng S\xE0i G\xF2n"
-  description: "B\u1EA1c x\u1EC9u S\xE0i G\xF2n truy\u1EC1n th\u1ED1ng: s\u1EEFa \u0111\u1EB7c \xD4ng Th\u1ECD, \u0111\xE1 vi\xEAn tinh khi\u1EBFt, s\u1EEFa t\u01B0\u01A1i thanh tr\xF9ng v\xE0 l\u1EDBp c\xE0 ph\xEA phin \u0111\u1EADm \u0111\xE0 tr\xEAn m\u1EB7t."
+  drinkName: "B\u1EA1c X\u1EC9u 3 T\u1EA7ng"
+  description: "B\u1EA1c x\u1EC9u S\xE0i G\xF2n truy\u1EC1n th\u1ED1ng: s\u1EEFa \u0111\u1EB7c, \u0111\xE1 vi\xEAn, s\u1EEFa t\u01B0\u01A1i \u0111\xE1nh b\u1ECDt nh\u1EB9, v\xE0 m\u1ED9t l\u1EDBp c\xE0 ph\xEA phin \u0111\u1EADm \u0111\xE0 tr\xEAn c\xF9ng."
   icon: {fileID: 0}
   referenceMarketPriceVND: 35000
   idealFlavorProfile:
@@ -23,7 +24,7 @@ MonoBehaviour:
     aroma: 0.6
     novelty: 0.2
   craftingSteps:
-  - stepDescription: 1. Lấy ly sạch đặt vào quầy
+  - stepDescription: "1. L\u1EA5y ly s\u1EA1ch \u0111\u1EB7t v\xE0o qu\u1EA7y"
     actionType: 0
     requiredIngredientId: Cup_Glass_Medium
     targetAmount: 1
@@ -31,39 +32,39 @@ MonoBehaviour:
     maxErrorThreshold: 1
     stepImportance: 1
     requireStrictOrder: 1
-  - stepDescription: 2. Rót 30ml sữa đặc vào đáy ly
+  - stepDescription: "2. R\xF3t s\u1EEFa \u0111\u1EB7c v\xE0o \u0111\xE1y ly"
     actionType: 1
-    requiredIngredientId: ing_condensed_milk
+    requiredIngredientId: Ing_CondensedMilk
     targetAmount: 30
     allowedTolerance: 5
     maxErrorThreshold: 15
     stepImportance: 2
     requireStrictOrder: 1
-  - stepDescription: 3. Xúc 120g đá viên lưng ly
+  - stepDescription: "3. Th\xEAm \u0111\xE1 vi\xEAn l\u01B0ng ly"
     actionType: 2
-    requiredIngredientId: ing_ice
+    requiredIngredientId: Ing_IceCubes
     targetAmount: 120
     allowedTolerance: 20
     maxErrorThreshold: 50
     stepImportance: 1.2
     requireStrictOrder: 1
-  - stepDescription: 4. Rót 80ml sữa tươi thanh trùng
+  - stepDescription: "4. R\xF3t s\u1EEFa t\u01B0\u01A1i thanh tr\xF9ng"
     actionType: 1
-    requiredIngredientId: ing_fresh_milk
+    requiredIngredientId: Ing_FreshMilk
     targetAmount: 80
     allowedTolerance: 10
     maxErrorThreshold: 25
     stepImportance: 2
     requireStrictOrder: 1
-  - stepDescription: 5. Rót 25ml cà phê phin đậm đặc lên tầng mặt
+  - stepDescription: "5. R\xF3t c\xE0 ph\xEA phin \u0111\u1EADm \u0111\u1EB7c l\xEAn t\u1EA7ng m\u1EB7t"
     actionType: 1
-    requiredIngredientId: ing_phin_coffee
+    requiredIngredientId: Ing_PhinCoffee
     targetAmount: 25
     allowedTolerance: 5
     maxErrorThreshold: 15
     stepImportance: 3
     requireStrictOrder: 1
-  - stepDescription: 6. Khuấy nhẹ tầng trên hoặc đậy nắp hoàn thiện
+  - stepDescription: "6. Khu\u1EA5y nh\u1EB9 ho\u1EB7c \u0111\u1EADy n\u1EAFp ho\xE0n thi\u1EC7n"
     actionType: 4
     requiredIngredientId: Tool_Stirrer
     targetAmount: 2
@@ -71,4 +72,3 @@ MonoBehaviour:
     maxErrorThreshold: 4
     stepImportance: 1
     requireStrictOrder: 0
-

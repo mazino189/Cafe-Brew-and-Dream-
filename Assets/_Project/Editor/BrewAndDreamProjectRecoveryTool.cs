@@ -51,31 +51,48 @@ namespace BrewAndDream.ProjectRecovery
             NPCPresetGenerator.GenerateAllNPCPresets();
 
             // 2. Tạo công thức 6 bước Bạc Xỉu chuẩn
-            CreateBacXiuRecipe();
+            bool recipeOk = CreateBacXiuRecipe();
 
             // 3. Tạo Review Template Library SO
-            CreateReviewTemplateLibrary();
+            bool templateOk = CreateReviewTemplateLibrary();
 
             // 4. Tự động dựng Scene cơ sở nếu chưa có
             string scenePath = "Assets/_Project/Scenes/MainCafeScene.unity";
+            bool sceneOk = true;
             if (!File.Exists(scenePath))
             {
                 AutoSceneBuilder.BuildDefaultScene();
+                sceneOk = File.Exists(scenePath);
             }
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log("[BrewAndDream Recovery] >> ĐÃ KHÔI PHỤC TOÀN BỘ DỮ LIỆU & SCENE THÀNH CÔNG!");
+
+            if (recipeOk && templateOk && sceneOk)
+            {
+                Debug.Log("[BrewAndDream Recovery] >> ĐÃ KHÔI PHỤC TOÀN BỘ DỮ LIỆU & SCENE THÀNH CÔNG!");
+            }
+            else
+            {
+                Debug.LogWarning($"[BrewAndDream Recovery] Khôi phục hoàn tất với cảnh báo! (Recipe: {recipeOk}, TemplateLib: {templateOk}, Scene: {sceneOk})");
+            }
         }
 
-        private static void CreateBacXiuRecipe()
+        private static bool CreateBacXiuRecipe()
         {
             string assetPath = RecipesPath + "/Recipe_BacXiu.asset";
             var recipe = AssetDatabase.LoadAssetAtPath<DrinkRecipeSO>(assetPath);
-            if (recipe == null)
+            bool isNew = (recipe == null);
+
+            if (isNew)
             {
                 recipe = ScriptableObject.CreateInstance<DrinkRecipeSO>();
+                recipe.name = "Recipe_BacXiu";
                 AssetDatabase.CreateAsset(recipe, assetPath);
+            }
+            else
+            {
+                recipe.name = "Recipe_BacXiu";
             }
 
             recipe.recipeId = "Recipe_BacXiu";
@@ -100,7 +117,7 @@ namespace BrewAndDream.ProjectRecovery
                 new RecipeStep
                 {
                     stepDescription = "2. Rót sữa đặc vào đáy ly",
-                    actionType = CraftingActionType.DispenseLiquid,
+                    actionType = CraftingActionType.PourLiquid,
                     requiredIngredientId = "Ing_CondensedMilk",
                     targetAmount = 30f, // 30ml
                     allowedTolerance = 5f,
@@ -111,7 +128,7 @@ namespace BrewAndDream.ProjectRecovery
                 new RecipeStep
                 {
                     stepDescription = "3. Thêm đá viên lưng ly",
-                    actionType = CraftingActionType.AddSolidIce,
+                    actionType = CraftingActionType.AddSolidOrPowder,
                     requiredIngredientId = "Ing_IceCubes",
                     targetAmount = 120f, // 120g
                     allowedTolerance = 20f,
@@ -122,7 +139,7 @@ namespace BrewAndDream.ProjectRecovery
                 new RecipeStep
                 {
                     stepDescription = "4. Rót sữa tươi thanh trùng",
-                    actionType = CraftingActionType.DispenseLiquid,
+                    actionType = CraftingActionType.PourLiquid,
                     requiredIngredientId = "Ing_FreshMilk",
                     targetAmount = 80f, // 80ml
                     allowedTolerance = 10f,
@@ -133,7 +150,7 @@ namespace BrewAndDream.ProjectRecovery
                 new RecipeStep
                 {
                     stepDescription = "5. Rót cà phê phin đậm đặc lên tầng mặt",
-                    actionType = CraftingActionType.DispenseLiquid,
+                    actionType = CraftingActionType.PourLiquid,
                     requiredIngredientId = "Ing_PhinCoffee",
                     targetAmount = 25f, // 25ml
                     allowedTolerance = 5f,
@@ -144,7 +161,7 @@ namespace BrewAndDream.ProjectRecovery
                 new RecipeStep
                 {
                     stepDescription = "6. Khuấy nhẹ hoặc đậy nắp hoàn thiện",
-                    actionType = CraftingActionType.Stir,
+                    actionType = CraftingActionType.StirOrShake,
                     requiredIngredientId = "Tool_Stirrer",
                     targetAmount = 2f, // 2 giây
                     allowedTolerance = 1f,
@@ -155,17 +172,35 @@ namespace BrewAndDream.ProjectRecovery
             };
 
             EditorUtility.SetDirty(recipe);
+            return true;
         }
 
-        private static void CreateReviewTemplateLibrary()
+        private static bool CreateReviewTemplateLibrary()
         {
             var lib = AssetDatabase.LoadAssetAtPath<ReviewTemplateLibrarySO>(TemplateLibPath);
-            if (lib == null)
+            bool isNew = (lib == null);
+
+            if (isNew)
             {
                 lib = ScriptableObject.CreateInstance<ReviewTemplateLibrarySO>();
+                lib.name = "ReviewTemplateLibrarySO";
                 AssetDatabase.CreateAsset(lib, TemplateLibPath);
             }
-            EditorUtility.SetDirty(lib);
+            else
+            {
+                lib.name = "ReviewTemplateLibrarySO";
+            }
+
+            // Kiểm tra tính hợp lệ của asset và script reference
+            var reloaded = AssetDatabase.LoadAssetAtPath<ReviewTemplateLibrarySO>(TemplateLibPath);
+            if (reloaded == null)
+            {
+                Debug.LogError($"[BrewAndDream Recovery] Không thể khởi tạo hoặc load ReviewTemplateLibrarySO tại '{TemplateLibPath}'!");
+                return false;
+            }
+
+            EditorUtility.SetDirty(reloaded);
+            return true;
         }
 
         private static void EnsureFolder(string path)

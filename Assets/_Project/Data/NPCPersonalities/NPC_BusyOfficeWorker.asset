@@ -11,6 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: eddfe4db0ef63aa4789b1ef4ef007dcd, type: 3}
   m_Name: NPC_BusyOfficeWorker
+  m_EditorClassIdentifier: Assembly-CSharp::BrewAndDream.UnityBridge.NPCPersonalitySO
   archetypeId: BusyOfficeWorker
   archetypeName: "D\xE2n v\u0103n ph\xF2ng v\u1ED9i v\xE3"
   archetypeType: 1
@@ -27,9 +28,6 @@ MonoBehaviour:
     aroma: 0.8
     novelty: 0.1
   tasteTolerance: 0.3
-  favoriteRecipeIds:
-  - Recipe_CaPheDen
-  - Recipe_CaPheSua
   expectedBudgetVND: 40000
   priceSensitivityBeta: 0.6
   weights:
@@ -42,6 +40,3 @@ MonoBehaviour:
   socialType: 1
   baseReviewProbability: 0.25
   reputationImpactMultiplier: 1.2
-  visitsToUnlockMiniQuest: 5
-  yarnDialogueNodeName: NPC_BusyOfficeWorker_Intro
-

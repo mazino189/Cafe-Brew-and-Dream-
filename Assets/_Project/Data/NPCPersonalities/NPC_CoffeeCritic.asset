@@ -11,37 +11,32 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: eddfe4db0ef63aa4789b1ef4ef007dcd, type: 3}
   m_Name: NPC_CoffeeCritic
+  m_EditorClassIdentifier: Assembly-CSharp::BrewAndDream.UnityBridge.NPCPersonalitySO
   archetypeId: CoffeeCritic
-  archetypeName: "Chuy\xEAn gia th\u1EA9m \u0111\u1ECBnh c\xE0 ph\xEA"
+  archetypeName: "Chuy\xEAn gia / Critic C\xE0 Ph\xEA"
   archetypeType: 3
-  personalityDescription: "Y\xEAu c\u1EA7u chu\u1EA9n xác v\u1EC1 t\u1EF7 l\u1EC7 chi\u1EBFt xu\u1EA5t, gu v\u1ECB tinh t\u1EBF, \u0111\xE1nh gi\xE1 kh\u1EAFt khe nh\u01B0ng vi\u1EBFt b\xE0i chuy\xEAn nghi\u1EC7p."
+  personalityDescription: "C\u1EF1c k\u1EF3 am hi\u1EC3u k\u1EF9 thu\u1EADt chi\u1EBFt xu\u1EA5t, ch\u1EC9 quan t\xE2m ch\u1EA5t l\u01B0\u1EE3ng ly n\u01B0\u1EDBc v\xE0 h\u01B0\u01A1ng v\u1ECB chu\u1EA9n m\u1EF1c."
   idealWaitTimeSeconds: 45
   maxWaitTimeSeconds: 150
-  waitDecayExponent: 1.1
-  strictnessAlpha: 2
+  waitDecayExponent: 1
+  strictnessAlpha: 2.2
   satisfactionThreshold: 75
   preferredFlavor:
     sweetness: 0.2
     bitterness: 0.9
     creaminess: 0.2
     aroma: 1
-    novelty: 0.6
+    novelty: 0.7
   tasteTolerance: 0.15
-  favoriteRecipeIds:
-  - Recipe_SpecialtyPourOver
-  - Recipe_EspressoSingle
   expectedBudgetVND: 65000
-  priceSensitivityBeta: 0.3
+  priceSensitivityBeta: 0.4
   weights:
     speedWeight: 0.05
-    qualityWeight: 0.45
+    qualityWeight: 0.55
     attitudeWeight: 0.15
-    hygieneWeight: 0.2
-    ambianceWeight: 0.1
+    hygieneWeight: 0.15
+    ambianceWeight: 0.05
     priceWeight: 0.05
   socialType: 0
   baseReviewProbability: 0.9
-  reputationImpactMultiplier: 3
-  visitsToUnlockMiniQuest: 4
-  yarnDialogueNodeName: NPC_CoffeeCritic_Intro
-
+  reputationImpactMultiplier: 4

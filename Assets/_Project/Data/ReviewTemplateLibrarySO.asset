@@ -11,6 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 773a466110f2e4a48a512eb25675afff, type: 3}
   m_Name: ReviewTemplateLibrarySO
+  m_EditorClassIdentifier: Assembly-CSharp:BrewAndDream.Core:ReviewTemplateLibrarySO
   fiveStarTemplates:
   - "Qu\xE1n pha c\u1EF1c ngon! \u0110\u1EB7c bi\u1EC7t th\xEDch {praise}."
   - "H\u01B0\u01A1ng v\u1ECB chu\u1EA9n gu, kh\xF4ng gian \u1EA5m c\xFAng. \u0110i\u1EC3m 10 ch\u1EA5t l\u01B0\u1EE3ng!"
@@ -25,4 +26,3 @@ MonoBehaviour:
   - "Kh\xE1 th\u1EA5t v\u1ECDng, {complaint} t\u1EC7 qu\xE1!"
   - "Kh\xF4ng h\u1EE3p gu ch\xFAt n\xE0o, ch\u1EDD l\xE2u m\xE0 \u0111\u1ED3 u\u1ED1ng l\u1EA1i kh\xF4ng \u01B0ng \xFD."
   - "R\u1EA5t t\u1EC7, {complaint} l\xE0m m\xECnh m\u1EA5t h\u1EE9ng ho\xE0n to\xE0n. S\u1EBD kh\xF4ng gh\xE9 l\u1EA1i!"
-

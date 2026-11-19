@@ -11,6 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: eddfe4db0ef63aa4789b1ef4ef007dcd, type: 3}
   m_Name: NPC_StrictAuntie
+  m_EditorClassIdentifier: Assembly-CSharp::BrewAndDream.UnityBridge.NPCPersonalitySO
   archetypeId: StrictAuntie
   archetypeName: "B\xE0 c\xF4 h\xE0ng x\xF3m kh\xF3 t\xEDnh"
   archetypeType: 2
@@ -27,8 +28,6 @@ MonoBehaviour:
     aroma: 0.9
     novelty: 0
   tasteTolerance: 0.2
-  favoriteRecipeIds:
-  - Recipe_CaPheDenNong
   expectedBudgetVND: 25000
   priceSensitivityBeta: 1.5
   weights:
@@ -41,6 +40,3 @@ MonoBehaviour:
   socialType: 1
   baseReviewProbability: 0.6
   reputationImpactMultiplier: 2
-  visitsToUnlockMiniQuest: 7
-  yarnDialogueNodeName: NPC_StrictAuntie_Intro
-

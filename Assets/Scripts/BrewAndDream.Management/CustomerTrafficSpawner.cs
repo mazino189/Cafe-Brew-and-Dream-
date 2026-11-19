@@ -33,10 +33,10 @@ namespace BrewAndDream.Management
     public class CustomerTrafficSpawner : MonoBehaviour
     {
         [Header("Điểm neo bản đồ quán")]
-        [SerializeField] private Transform spawnDoorPoint;
-        [SerializeField] private Transform counterQueuePoint;
-        [SerializeField] private Transform exitDoorPoint;
-        [SerializeField] private List<Transform> availableTablePoints = new List<Transform>();
+        public Transform spawnDoorPoint;
+        public Transform counterQueuePoint;
+        public Transform exitDoorPoint;
+        public List<Transform> availableTablePoints = new List<Transform>();
 
         [Header("Cấu hình làn sóng khách 3 ca")]
         [SerializeField] private List<SpawnWaveConfig> shiftWaveConfigs = new List<SpawnWaveConfig>();

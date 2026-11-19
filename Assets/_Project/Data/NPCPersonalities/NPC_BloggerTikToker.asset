@@ -11,8 +11,9 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: eddfe4db0ef63aa4789b1ef4ef007dcd, type: 3}
   m_Name: NPC_BloggerTikToker
+  m_EditorClassIdentifier: Assembly-CSharp::BrewAndDream.UnityBridge.NPCPersonalitySO
   archetypeId: BloggerTikToker
-  archetypeName: "Food Blogger / TikToker"
+  archetypeName: Food Blogger / TikToker
   archetypeType: 5
   personalityDescription: "Th\xEDch m\xF3n n\u01B0\u1EDBc ph\xE2n t\u1EA7ng \u0111\u1EB9p m\u1EAFt, kh\xF4ng gian l\xEAn h\xECnh xinh, review c\xF3 s\u1EE9c lan t\u1ECFa c\u1EF1c l\u1EDBn."
   idealWaitTimeSeconds: 35
@@ -27,9 +28,6 @@ MonoBehaviour:
     aroma: 0.8
     novelty: 0.9
   tasteTolerance: 0.35
-  favoriteRecipeIds:
-  - Recipe_BacXiu
-  - Recipe_MatchaLatte
   expectedBudgetVND: 55000
   priceSensitivityBeta: 0.4
   weights:
@@ -42,6 +40,3 @@ MonoBehaviour:
   socialType: 0
   baseReviewProbability: 0.85
   reputationImpactMultiplier: 5
-  visitsToUnlockMiniQuest: 3
-  yarnDialogueNodeName: NPC_BloggerTikToker_Intro
-

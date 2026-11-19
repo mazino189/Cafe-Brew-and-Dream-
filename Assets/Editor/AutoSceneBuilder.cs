@@ -176,9 +176,10 @@ namespace BrewAndDream.EditorTools
             exitPoint.transform.SetParent(waypointsRoot.transform);
             exitPoint.transform.position = new Vector3(5f, 0f, -2f);
 
-            spawner.spawnPoint = exitPoint.transform;
-            spawner.queueTargetPoint = orderPoint.transform;
-            spawner.exitTargetPoint = exitPoint.transform;
+            spawner.spawnDoorPoint = exitPoint.transform;
+            spawner.counterQueuePoint = orderPoint.transform;
+            spawner.exitDoorPoint = exitPoint.transform;
+            spawner.availableTablePoints.Add(tablePoint1.transform);
 
             // 6. Tạo Canvas HUD & UI Crosshair
             var canvasRoot = new GameObject("[UI_HUD_Canvas]");

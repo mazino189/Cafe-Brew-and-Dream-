@@ -11,6 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: eddfe4db0ef63aa4789b1ef4ef007dcd, type: 3}
   m_Name: NPC_Troublemaker
+  m_EditorClassIdentifier: Assembly-CSharp::BrewAndDream.UnityBridge.NPCPersonalitySO
   archetypeId: Troublemaker
   archetypeName: "Kh\xE1ch h\xE0ng kh\xF3 ch\u1ECBu / Ki\u1EBFm chuy\u1EC7n"
   archetypeType: 7
@@ -27,8 +28,6 @@ MonoBehaviour:
     aroma: 0.5
     novelty: 0
   tasteTolerance: 0.1
-  favoriteRecipeIds:
-  - Recipe_CaPheDen
   expectedBudgetVND: 20000
   priceSensitivityBeta: 2.5
   weights:
@@ -41,6 +40,3 @@ MonoBehaviour:
   socialType: 0
   baseReviewProbability: 0.95
   reputationImpactMultiplier: 3.5
-  visitsToUnlockMiniQuest: 8
-  yarnDialogueNodeName: NPC_Troublemaker_Intro
-

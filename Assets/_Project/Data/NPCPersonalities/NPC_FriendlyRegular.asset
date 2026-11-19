@@ -11,6 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: eddfe4db0ef63aa4789b1ef4ef007dcd, type: 3}
   m_Name: NPC_FriendlyRegular
+  m_EditorClassIdentifier: Assembly-CSharp::BrewAndDream.UnityBridge.NPCPersonalitySO
   archetypeId: FriendlyRegular
   archetypeName: "Kh\xE1ch quen d\u1EC5 th\u01B0\u01A1ng"
   archetypeType: 6
@@ -27,9 +28,6 @@ MonoBehaviour:
     aroma: 0.7
     novelty: 0.1
   tasteTolerance: 0.5
-  favoriteRecipeIds:
-  - Recipe_CaPheSua
-  - Recipe_BacXiu
   expectedBudgetVND: 35000
   priceSensitivityBeta: 0.8
   weights:
@@ -42,6 +40,3 @@ MonoBehaviour:
   socialType: 1
   baseReviewProbability: 0.45
   reputationImpactMultiplier: 1.5
-  visitsToUnlockMiniQuest: 3
-  yarnDialogueNodeName: NPC_FriendlyRegular_Intro
-

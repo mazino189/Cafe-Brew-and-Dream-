@@ -26,7 +26,7 @@ namespace BrewAndDream.Narrative
         public static CustomerNarrativeManager Instance { get; private set; }
 
         public List<MiniQuestDefinition> activeQuests = new List<MiniQuestDefinition>();
-        public Dictionary<string, int> customerVisitCounters = new Dictionary<string, int>();
+        private readonly Dictionary<string, int> customerVisitCounters = new Dictionary<string, int>();
 
         public event Action<MiniQuestDefinition> OnQuestUnlocked;
 
