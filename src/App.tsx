@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BrewAndDreamReviewGenerator,
   calculateBaseIngredientCost,
@@ -30,6 +30,26 @@ import {
   StartupConfig,
   UpgradeItem,
 } from './core/data';
+import { Cafe3DScene } from './cafe3d/Cafe3DScene';
+import { ServedResult3D } from './cafe3d/types';
+import {
+  createInitialCityState,
+  formatCityClock,
+  launchCityEvent,
+  loadGameFromLocalStorage,
+  migrateSavePayload,
+  purchaseFromCityBusiness,
+  saveGameToLocalStorage,
+  stepCitySimulation,
+} from './city/citySimulation';
+import {
+  BUILDING_BY_ID,
+  CITY_SAVE_VERSION,
+  getArchetypeForCitizen,
+} from './city/cityWorldData';
+import { CitySimulationState } from './city/types';
+import { City3DViewport } from './city3d/City3DViewport';
+import { CityPanels, CitySubView } from './components/CityPanels';
 
 interface ActiveOrderTicket {
   ticketId: string;
@@ -44,7 +64,10 @@ interface ActiveOrderTicket {
 }
 
 type NavTab =
+  | 'city-3d'
+  | 'city-hub'
   | 'pos-counter'
+  | 'cafe-3d'
   | 'barista-station'
   | 'drink-recipes'
   | 'inventory-storage'
@@ -105,7 +128,9 @@ export function App() {
   });
   const [showStartupModal, setShowStartupModal] = useState<boolean>(false);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('pos-counter');
+  const [activeTab, setActiveTab] = useState<NavTab>('city-3d');
+  const [citySubView, setCitySubView] = useState<CitySubView>('map');
+  const [cityToast, setCityToast] = useState<string | null>(null);
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [currentDay, setCurrentDay] = useState<number>(1);
   const [currentShift, setCurrentShift] = useState<ShiftType>(ShiftType.Morning);
@@ -126,13 +151,7 @@ export function App() {
   const [stepAmounts, setStepAmounts] = useState<Record<number, number>>({});
   const [selectedSweetnessMod, setSelectedSweetnessMod] = useState<'less' | 'normal' | 'more'>('normal');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'vietqr'>('cash');
-  const [lastServedResult, setLastServedResult] = useState<{
-    npcName: string;
-    drinkName: string;
-    evalOutput: EvaluationOutput;
-    revenue: number;
-    cogs: number;
-  } | null>(null);
+  const [lastServedResult, setLastServedResult] = useState<ServedResult3D | null>(null);
 
   // 4. Shift Ledger History
   const [currentLedger, setCurrentLedger] = useState<ShiftLedger>({
@@ -193,9 +212,43 @@ export function App() {
   const [menuCategoryFilter, setMenuCategoryFilter] = useState<'all' | 'coffee' | 'tea' | 'specialty' | 'bakery'>('all');
   const [menuSearchQuery, setMenuSearchQuery] = useState<string>('');
 
-  // Derived shop stats from upgrades
+  // 7. Living Mini City Simulation State (Restored from versioned LocalStorage if present)
+  const initialSave = useMemo(() => loadGameFromLocalStorage(), []);
+  const cityStateRef = useRef<CitySimulationState>(
+    initialSave?.cityState ?? createInitialCityState(12450000)
+  );
+  const [cityState, setCityState] = useState<CitySimulationState>(() => cityStateRef.current);
+
+  useEffect(() => {
+    if (!initialSave?.shopSnapshot) return;
+    const snap = initialSave.shopSnapshot;
+    setCashVND(snap.cashVND);
+    setReputationScore(snap.reputationScore);
+    setCurrentDay(snap.currentDay);
+    setCurrentShift(snap.currentShift);
+    setIngredients((prev) => {
+      const next = { ...prev };
+      for (const [id, rem] of Object.entries(snap.ingredientsRemaining)) {
+        if (next[id]) next[id] = { ...next[id], remainingUnits: rem };
+      }
+      return next;
+    });
+    setUpgrades((prev) =>
+      prev.map((u) => ({
+        ...u,
+        isPurchased: snap.purchasedUpgradeIds.includes(u.id) || u.isPurchased,
+      }))
+    );
+  }, [initialSave]);
+
+  const showNotice = (msg: string) => {
+    setCityToast(msg);
+  };
+
+  // Derived shop stats from upgrades + city cleanliness
   const shopModifiers = useMemo(() => {
-    let hygiene = 0.84;
+    const cityCleanBonus = (cityState.services.cleanlinessScore - 85) * 0.003;
+    let hygiene = 0.84 + cityCleanBonus;
     let ambiance =
       SHOP_THEMES.find((t) => t.id === startupConfig.themeId)?.ambianceBonus ?? 0.86;
     let attitude = 0.88;
@@ -215,14 +268,14 @@ export function App() {
     }
 
     return {
-      hygieneScore01: Math.min(1, hygiene),
+      hygieneScore01: Math.min(1, Math.max(0.4, hygiene)),
       ambianceScore01: Math.min(1, ambiance),
       attitudeScore01: Math.min(1, attitude),
       speedBonusSeconds: speedBonus,
       maintenanceBonus,
       staffSalaryPerShift,
     };
-  }, [upgrades, startupConfig.themeId]);
+  }, [upgrades, startupConfig.themeId, cityState.services.cleanlinessScore]);
 
   // Selected Ticket & Recipe
   const selectedTicket = useMemo(
@@ -309,6 +362,212 @@ export function App() {
     });
   };
 
+  // Spawn real POS ticket from a specific named Town Resident
+  const spawnCitizenOrderAtCafe = (npcId: string) => {
+    const cit = cityStateRef.current.citizens[npcId];
+    if (!cit) return;
+    const npc = getArchetypeForCitizen(cit.archetypeId);
+    const favId =
+      npc.favoriteRecipeIds[Math.floor(Math.random() * npc.favoriteRecipeIds.length)] ?? 'recipe_cf_suada';
+    const orderNum = `#CTY-${Math.floor(100 + Math.random() * 899)}`;
+    const ticket: ActiveOrderTicket = {
+      ticketId: `t_cit_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      orderNumber: orderNum,
+      npc: { ...npc, archetypeName: cit.name },
+      recipeId: favId,
+      size: 'M',
+      sugarNote: 'Ngọt chuẩn (100%)',
+      iceNote: cityStateRef.current.weather.current === 'Rainy' ? 'Ít đá · Dùng tại quán' : 'Đá vừa · Dùng tại quán',
+      waitSeconds: 1,
+      extraItemIds: [],
+    };
+    setOrderQueue((prev) => (prev.length < 7 ? [...prev, ticket] : prev));
+  };
+
+  // Continuous City Simulation Loop synced with CityClock, Residents, Vehicles & Auto-Save
+  useEffect(() => {
+    if (isPaused || activeDrama || showStartupModal) return;
+
+    let uiSyncTicks = 0;
+    let autoSaveTicks = 0;
+    const timer = setInterval(() => {
+      stepCitySimulation(cityStateRef.current, 0.14, {
+        onBrewOrderArrived: (cit) => {
+          spawnCitizenOrderAtCafe(cit.npcId);
+        },
+        onShiftChanged: (newShift, newDay) => {
+          setCurrentShift(newShift);
+          setCurrentDay(newDay);
+        },
+        onConstructionCompleted: (rec) => {
+          showNotice(`Hoàn công ${rec.name}! Công trình đã kết nối vào nhịp sống thành phố.`);
+        },
+      });
+
+      // Keep Brew & Dream business ledger mirrored to live cash
+      const brewBiz = cityStateRef.current.businesses.biz_brew_dream;
+      if (brewBiz) {
+        brewBiz.cashVND = cashVND;
+      }
+
+      uiSyncTicks += 1;
+      if (uiSyncTicks >= 2) {
+        uiSyncTicks = 0;
+        setCityState({ ...cityStateRef.current });
+      }
+
+      autoSaveTicks += 1;
+      if (autoSaveTicks >= 100) {
+        autoSaveTicks = 0;
+        saveGameToLocalStorage({
+          schemaVersion: CITY_SAVE_VERSION,
+          savedAtIso: new Date().toISOString(),
+          cityState: cityStateRef.current,
+          shopSnapshot: {
+            cashVND,
+            reputationScore,
+            currentDay,
+            currentShift,
+            ingredientsRemaining: Object.fromEntries(
+              Object.entries(ingredients).map(([k, v]) => [k, v.remainingUnits])
+            ),
+            purchasedUpgradeIds: upgrades.filter((u) => u.isPurchased).map((u) => u.id),
+          },
+        });
+      }
+    }, 140);
+
+    return () => clearInterval(timer);
+  }, [isPaused, activeDrama, showStartupModal, cashVND, reputationScore, currentDay, currentShift, ingredients, upgrades]);
+
+  // City Interactive Handlers (Buying, Wholesale, Services, Events, Save/Load)
+  const handleBuyFromCityBusiness = (
+    businessId: string,
+    itemId: string,
+    quantity: number,
+    isWholesale: boolean
+  ) => {
+    const res = purchaseFromCityBusiness(
+      cityStateRef.current,
+      businessId,
+      itemId,
+      quantity,
+      isWholesale,
+      cashVND
+    );
+    showNotice(res.message);
+    if (!res.ok) return;
+
+    setCashVND((c) => c - res.costVND);
+    setCurrentLedger((l) => ({
+      ...l,
+      rawMaterialExpenses: l.rawMaterialExpenses + res.costVND,
+    }));
+    if (res.linkedIngredientId && res.unitsAdded) {
+      setIngredients((prev) => {
+        const ing = prev[res.linkedIngredientId!];
+        if (!ing) return prev;
+        return {
+          ...prev,
+          [res.linkedIngredientId!]: {
+            ...ing,
+            remainingUnits: Math.min(ing.maxCapacity, ing.remainingUnits + res.unitsAdded!),
+          },
+        };
+      });
+    }
+    setCityState({ ...cityStateRef.current });
+  };
+
+  const handleDispatchWaste = () => {
+    cityStateRef.current.services.wasteAccumulation = Math.max(
+      0,
+      cityStateRef.current.services.wasteAccumulation - 55
+    );
+    cityStateRef.current.services.cleanlinessScore = Math.min(
+      100,
+      Math.round(100 - cityStateRef.current.services.wasteAccumulation * 0.65)
+    );
+    cityStateRef.current.services.lastWasteDispatchDay = cityStateRef.current.clock.day;
+    setCityState({ ...cityStateRef.current });
+    showNotice(
+      `Đã điều xe thu gom rác thành phố! Độ sạch khu phố đạt ${cityStateRef.current.services.cleanlinessScore}%.`
+    );
+  };
+
+  const handleVisitClinic = () => {
+    const fee = 35000;
+    if (cashVND < fee) {
+      showNotice('Không đủ 35.000 đ phí khám sức khỏe tại Trạm Y Tế.');
+      return;
+    }
+    setCashVND((c) => c - fee);
+    cityStateRef.current.playerStamina = 100;
+    cityStateRef.current.services.clinicTreatmentsToday += 1;
+    setCityState({ ...cityStateRef.current });
+    showNotice('Bác sĩ Minh Tâm đã kiểm tra sức khỏe — Thể lực phục hồi 100%!');
+  };
+
+  const handleRestInPark = () => {
+    cityStateRef.current.playerStamina = Math.min(100, cityStateRef.current.playerStamina + 25);
+    setCityState({ ...cityStateRef.current });
+    showNotice(`Nghỉ ngơi bên hồ Công Viên: Thể lực đạt ${Math.round(cityStateRef.current.playerStamina)}%.`);
+  };
+
+  const handleLaunchCityEvent = (eventId: string) => {
+    const res = launchCityEvent(cityStateRef.current, eventId, cashVND);
+    showNotice(res.message);
+    if (!res.ok) return;
+    setCashVND((c) => c - res.costVND);
+    setReputationScore((r) => Math.min(100, Number((r + res.reputationBoost).toFixed(1))));
+    setCityState({ ...cityStateRef.current });
+    spawnRandomCustomerOrder();
+  };
+
+  const handleInteractBuildingAction = (buildingId: string) => {
+    const bDef = BUILDING_BY_ID[buildingId];
+    if (!bDef) {
+      const dyn = cityStateRef.current.constructedBuildings[buildingId];
+      if (dyn) {
+        setCitySubView(dyn.businessId ? 'businesses' : 'buildings');
+        setActiveTab('city-hub');
+      }
+      return;
+    }
+    if (bDef.subCategory === 'waste') {
+      handleDispatchWaste();
+    } else if (bDef.subCategory === 'clinic') {
+      handleVisitClinic();
+    } else if (bDef.subCategory === 'park') {
+      handleRestInPark();
+    } else if (bDef.subCategory === 'city_hall') {
+      setCitySubView('events');
+      setActiveTab('city-hub');
+    } else if (bDef.businessId && bDef.businessId !== 'biz_brew_dream') {
+      setCitySubView('businesses');
+      setActiveTab('city-hub');
+    } else {
+      setCitySubView('buildings');
+      setActiveTab('city-hub');
+    }
+  };
+
+  const buildSaveEnvelope = () => ({
+    schemaVersion: CITY_SAVE_VERSION,
+    savedAtIso: new Date().toISOString(),
+    cityState: cityStateRef.current,
+    shopSnapshot: {
+      cashVND,
+      reputationScore,
+      currentDay,
+      currentShift,
+      ingredientsRemaining: Object.fromEntries(
+        Object.entries(ingredients).map(([k, v]) => [k, v.remainingUnits])
+      ),
+      purchasedUpgradeIds: upgrades.filter((u) => u.isPurchased).map((u) => u.id),
+    },
+  });
+
   // Calculate active receipt total
   const calculateTicketPrice = (ticket: ActiveOrderTicket | null): number => {
     if (!ticket) return 0;
@@ -323,16 +582,21 @@ export function App() {
   };
 
   // Serve & Evaluate Order using NPCSatisfactionCalculator
-  const handleServeCurrentOrder = (mode: 'quick-pos' | 'precision-barista') => {
-    if (!selectedTicket || !selectedRecipe) return;
+  const handleServeCurrentOrder = (mode: 'quick-pos' | 'precision-barista', overrideTicketId?: string) => {
+    const targetTicket = overrideTicketId
+      ? orderQueue.find((t) => t.ticketId === overrideTicketId)
+      : selectedTicket;
+    if (!targetTicket) return;
+    const targetRecipe = recipes.find((r) => r.recipeId === targetTicket.recipeId) ?? recipes[0];
+    if (!targetRecipe) return;
 
     // 1. Check & deduct ingredients
     const updatedIngredients = { ...ingredients };
-    for (const step of selectedRecipe.craftingSteps) {
+    for (const step of targetRecipe.craftingSteps) {
       const ing = updatedIngredients[step.requiredIngredientId];
       const usedAmount =
         mode === 'precision-barista'
-          ? stepAmounts[selectedRecipe.craftingSteps.indexOf(step)] ?? step.targetAmount
+          ? stepAmounts[targetRecipe.craftingSteps.indexOf(step)] ?? step.targetAmount
           : step.targetAmount;
       if (ing) {
         updatedIngredients[step.requiredIngredientId] = {
@@ -344,7 +608,7 @@ export function App() {
     setIngredients(updatedIngredients);
 
     // 2. Build CraftedStepLogs
-    const logs: CraftedStepLog[] = selectedRecipe.craftingSteps.map((step, index) => {
+    const logs: CraftedStepLog[] = targetRecipe.craftingSteps.map((step, index) => {
       const actualAmount =
         mode === 'precision-barista'
           ? stepAmounts[index] ?? step.targetAmount
@@ -357,7 +621,7 @@ export function App() {
     });
 
     // 3. Compute Actual Flavor Profile based on sweetness mod & precision
-    const baseFlavor = selectedRecipe.idealFlavorProfile;
+    const baseFlavor = targetRecipe.idealFlavorProfile;
     const sweetnessDelta =
       selectedSweetnessMod === 'less' ? -0.05 : selectedSweetnessMod === 'more' ? +0.1 : 0;
     const actualFlavor: FlavorProfile = {
@@ -368,23 +632,23 @@ export function App() {
       novelty: baseFlavor.novelty,
     };
 
-    const effectiveWait = Math.max(1, selectedTicket.waitSeconds - shopModifiers.speedBonusSeconds);
-    const totalPrice = calculateTicketPrice(selectedTicket);
+    const effectiveWait = Math.max(1, targetTicket.waitSeconds - shopModifiers.speedBonusSeconds);
+    const totalPrice = calculateTicketPrice(targetTicket);
 
     // 4. Run C# ported NPCSatisfactionCalculator.evaluateService
-    const evalOutput = NPCSatisfactionCalculator.evaluateService(selectedTicket.npc, {
-      orderedRecipe: selectedRecipe,
+    const evalOutput = NPCSatisfactionCalculator.evaluateService(targetTicket.npc, {
+      orderedRecipe: targetRecipe,
       playerStepLogs: logs,
       actualFlavorProfile: actualFlavor,
       actualWaitTimeSeconds: effectiveWait,
-      sellingPriceVND: selectedRecipe.sellingPriceVND,
+      sellingPriceVND: targetRecipe.sellingPriceVND,
       playerAttitudeScore01: shopModifiers.attitudeScore01,
       shopHygieneScore01: shopModifiers.hygieneScore01,
       shopAmbianceMatch01: shopModifiers.ambianceScore01,
     });
 
     // 5. Financial & Machine updates
-    const cogs = calculateBaseIngredientCost(selectedRecipe, ingredients);
+    const cogs = calculateBaseIngredientCost(targetRecipe, ingredients);
     setCashVND((prev) => prev + totalPrice);
     setReputationScore((prev) =>
       Math.min(100, Math.max(0, Number((prev + evalOutput.reputationDelta).toFixed(1))))
@@ -402,11 +666,44 @@ export function App() {
       totalSatisfactionSum: prev.totalSatisfactionSum + evalOutput.finalSatisfactionScore,
     }));
 
+    // Sync POS sale directly into Brew & Dream City Business Ledger & Double-Entry Transaction Log
+    const brewBiz = cityStateRef.current.businesses.biz_brew_dream;
+    if (brewBiz) {
+      brewBiz.dailyRevenueVND += totalPrice;
+      brewBiz.dailyExpenseVND += cogs;
+      brewBiz.customersServedToday += 1;
+      brewBiz.cashVND = cashVND + totalPrice;
+    }
+    const matchingCitizen = Object.values(cityStateRef.current.citizens).find(
+      (c) => c.name === targetTicket.npc.archetypeName
+    );
+    if (matchingCitizen && matchingCitizen.walletVND >= totalPrice) {
+      matchingCitizen.walletVND -= totalPrice;
+    }
+    const txSeq = cityStateRef.current.nextTransactionSeq;
+    cityStateRef.current.nextTransactionSeq = txSeq + 1;
+    cityStateRef.current.transactions.unshift({
+      txId: `TX-${String(txSeq).padStart(4, '0')}`,
+      day: cityStateRef.current.clock.day,
+      minuteOfDay: Math.floor(cityStateRef.current.clock.minuteOfDay),
+      fromEntityId: matchingCitizen?.npcId ?? 'city_visitor',
+      toEntityId: 'biz_brew_dream',
+      fromName: targetTicket.npc.archetypeName,
+      toName: 'Brew & Dream Coffee Shop',
+      category: 'retail',
+      itemName: `${targetRecipe.drinkName} (${targetTicket.size})`,
+      quantity: 1,
+      amountVND: totalPrice,
+    });
+    if (cityStateRef.current.transactions.length > 80) {
+      cityStateRef.current.transactions.length = 80;
+    }
+
     // 6. Generate Review if triggered
     if (evalOutput.willWriteReview) {
       const reviewPost = BrewAndDreamReviewGenerator.generateReview(
-        selectedTicket.npc,
-        selectedRecipe.drinkName,
+        targetTicket.npc,
+        targetRecipe.drinkName,
         evalOutput,
         currentDay
       );
@@ -414,15 +711,19 @@ export function App() {
     }
 
     setLastServedResult({
-      npcName: selectedTicket.npc.archetypeName,
-      drinkName: selectedRecipe.drinkName,
+      ticketId: targetTicket.ticketId,
+      archetypeId: targetTicket.npc.archetypeId,
+      npcName: targetTicket.npc.archetypeName,
+      drinkName: targetRecipe.drinkName,
+      recipeId: targetRecipe.recipeId,
       evalOutput,
       revenue: totalPrice,
       cogs,
+      servedAt: Date.now(),
     });
 
     // 7. Remove served ticket & replenish queue
-    const servedId = selectedTicket.ticketId;
+    const servedId = targetTicket.ticketId;
     setOrderQueue((prev) => {
       const remaining = prev.filter((t) => t.ticketId !== servedId);
       if (remaining.length > 0) {
@@ -561,6 +862,19 @@ export function App() {
       ordersFailed: 0,
       totalSatisfactionSum: 0,
     });
+
+    // Keep CityClock aligned with manual shift change
+    cityStateRef.current.clock.day = nextDay;
+    cityStateRef.current.clock.shift = nextShift;
+    cityStateRef.current.clock.minuteOfDay =
+      nextShift === ShiftType.Morning
+        ? 450
+        : nextShift === ShiftType.NoonRush
+        ? 700
+        : nextShift === ShiftType.Afternoon
+        ? 850
+        : 1090;
+    setCityState({ ...cityStateRef.current });
 
     // Spawn fresh customers for new shift
     spawnRandomCustomerOrder();
@@ -729,10 +1043,28 @@ export function App() {
             {(
               [
                 {
+                  id: 'city-3d',
+                  icon: 'location_city',
+                  label: 'Thành Phố 3D',
+                  badge: formatCityClock(cityState.clock.minuteOfDay),
+                },
+                {
+                  id: 'city-hub',
+                  icon: 'map',
+                  label: 'Quản Lý Thành Phố',
+                  badge: '6 khu',
+                },
+                {
                   id: 'pos-counter',
                   icon: 'point_of_sale',
                   label: 'Quầy Thu Ngân (POS)',
                   badge: `${orderQueue.length} đơn`,
+                },
+                {
+                  id: 'cafe-3d',
+                  icon: 'view_in_ar',
+                  label: 'Không Gian Quán 3D',
+                  badge: '8 NPC',
                 },
                 {
                   id: 'barista-station',
@@ -838,84 +1170,106 @@ export function App() {
       {/* ================= MAIN WORKSPACE AREA ================= */}
       <div className="pl-64">
         <main className="relative pt-16 min-h-screen bg-background w-full">
-          <div className="relative z-10 w-full p-5 lg:p-6 flex flex-col gap-5 max-w-[1680px] mx-auto">
-            {/* Top Context Banner */}
-            <div className="flex flex-wrap items-center justify-between gap-4 bg-surface-container/90 backdrop-blur-md px-5 py-3 rounded-2xl shadow-[0_2px_8px_rgba(44,24,16,0.06)] border border-outline-variant/30">
-              <div className="flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-primary-container flex items-center justify-center text-on-primary shadow-sm">
-                  <span className="material-symbols-outlined text-[24px]">
-                    {activeTab === 'pos-counter'
-                      ? 'point_of_sale'
-                      : activeTab === 'barista-station'
-                      ? 'coffee_maker'
-                      : activeTab === 'drink-recipes'
-                      ? 'menu_book'
-                      : activeTab === 'inventory-storage'
-                      ? 'inventory_2'
-                      : activeTab === 'shop-upgrades'
-                      ? 'storefront'
-                      : activeTab === 'customer-reviews'
-                      ? 'rate_review'
-                      : 'receipt_long'}
-                  </span>
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h1 className="font-quicksand text-xl font-bold text-primary">
-                      {activeTab === 'pos-counter' && 'Quầy Order & Thu Ngân (In-Game POS)'}
-                      {activeTab === 'barista-station' && 'Quầy Pha Chế Góc Nhìn Thứ Nhất (Barista Station)'}
-                      {activeTab === 'drink-recipes' && 'Sổ Tay Công Thức & Định Giá Thực Đơn'}
-                      {activeTab === 'inventory-storage' && 'Kho Nguyên Vật Liệu & Nhập Hàng'}
-                      {activeTab === 'shop-upgrades' && 'Nâng Cấp Thiết Bị, Không Gian & Tuyển Nhân Sự'}
-                      {activeTab === 'customer-reviews' && 'Ứng Dụng Đánh Giá: Quán Quen Review'}
-                      {activeTab === 'shift-ledger' && 'Sổ Sách Thu Chi & Báo Cáo Tài Chính Ca'}
-                    </h1>
-                    <span className="px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-container text-[10px] font-bold uppercase tracking-wider">
-                      {shiftMeta.label}
-                    </span>
-                  </div>
-                  <p className="text-xs text-on-surface-variant">{shiftMeta.subtitle}</p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 flex-wrap">
-                <div className="flex items-center gap-1.5 bg-surface px-3 py-1.5 rounded-xl shadow-xs text-xs">
-                  <span className="material-symbols-outlined text-amber-honey text-[18px]">
-                    precision_manufacturing
-                  </span>
-                  <span>
-                    Độ bền máy pha:{' '}
-                    <strong className="text-primary">{Math.round(machineCondition01 * 100)}%</strong>{' '}
-                    <span className="text-on-surface-variant text-[11px]">
-                      (Rủi ro quá tải: {breakdownRiskPercent}%)
-                    </span>
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5 bg-surface px-3 py-1.5 rounded-xl shadow-xs text-xs">
-                  <span className="material-symbols-outlined text-secondary text-[18px]">verified</span>
-                  <span>
-                    Hài lòng TB ca:{' '}
-                    <strong className="text-secondary">
-                      {currentLedger.ordersCompleted > 0
-                        ? `${Math.round(getLedgerAverageSatisfaction(currentLedger))}%`
-                        : '95%'}
-                    </strong>
-                  </span>
-                </div>
-
+          <div
+            className={`relative z-10 w-full flex flex-col max-w-[1680px] mx-auto ${
+              activeTab === 'cafe-3d' || activeTab === 'city-3d' ? 'p-3 lg:p-4 gap-3' : 'p-5 lg:p-6 gap-5'
+            }`}
+          >
+            {/* Live City Feedback Toast */}
+            {cityToast && (
+              <div className="bg-milk-foam border border-primary/40 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs shadow-xs">
+                <span className="font-semibold text-primary">{cityToast}</span>
                 <button
-                  onClick={spawnRandomCustomerOrder}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-primary text-xs font-semibold transition-all shadow-xs cursor-pointer"
+                  onClick={() => setCityToast(null)}
+                  className="text-on-surface-variant hover:text-primary font-bold cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-[18px]">person_add</span>
-                  <span>Gọi khách mới vào quầy</span>
+                  Đóng
                 </button>
               </div>
-            </div>
+            )}
+
+            {/* Top Context Banner (hidden on dedicated 3D viewports to maximize spatial canvas) */}
+            {activeTab !== 'cafe-3d' && activeTab !== 'city-3d' && (
+              <div className="flex flex-wrap items-center justify-between gap-4 bg-surface-container/90 backdrop-blur-md px-5 py-3 rounded-2xl shadow-[0_2px_8px_rgba(44,24,16,0.06)] border border-outline-variant/30">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-10 h-10 rounded-xl bg-primary-container flex items-center justify-center text-on-primary shadow-sm">
+                    <span className="material-symbols-outlined text-[24px]">
+                      {activeTab === 'city-hub'
+                        ? 'map'
+                        : activeTab === 'pos-counter'
+                        ? 'point_of_sale'
+                        : activeTab === 'barista-station'
+                        ? 'coffee_maker'
+                        : activeTab === 'drink-recipes'
+                        ? 'menu_book'
+                        : activeTab === 'inventory-storage'
+                        ? 'inventory_2'
+                        : activeTab === 'shop-upgrades'
+                        ? 'storefront'
+                        : activeTab === 'customer-reviews'
+                        ? 'rate_review'
+                        : 'receipt_long'}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h1 className="font-quicksand text-xl font-bold text-primary">
+                        {activeTab === 'city-hub' && 'Brew & Dream Town — Trung Tâm Điều Hành Thành Phố'}
+                        {activeTab === 'pos-counter' && 'Quầy Order & Thu Ngân (In-Game POS)'}
+                        {activeTab === 'barista-station' && 'Quầy Pha Chế Góc Nhìn Thứ Nhất (Barista Station)'}
+                        {activeTab === 'drink-recipes' && 'Sổ Tay Công Thức & Định Giá Thực Đơn'}
+                        {activeTab === 'inventory-storage' && 'Kho Nguyên Vật Liệu & Nhập Hàng'}
+                        {activeTab === 'shop-upgrades' && 'Nâng Cấp Thiết Bị, Không Gian & Tuyển Nhân Sự'}
+                        {activeTab === 'customer-reviews' && 'Ứng Dụng Đánh Giá: Quán Quen Review'}
+                        {activeTab === 'shift-ledger' && 'Sổ Sách Thu Chi & Báo Cáo Tài Chính Ca'}
+                      </h1>
+                      <span className="px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-container text-[10px] font-bold uppercase tracking-wider">
+                        {shiftMeta.label}
+                      </span>
+                    </div>
+                    <p className="text-xs text-on-surface-variant">{shiftMeta.subtitle}</p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 flex-wrap">
+                  <div className="flex items-center gap-1.5 bg-surface px-3 py-1.5 rounded-xl shadow-xs text-xs">
+                    <span className="material-symbols-outlined text-amber-honey text-[18px]">
+                      precision_manufacturing
+                    </span>
+                    <span>
+                      Độ bền máy pha:{' '}
+                      <strong className="text-primary">{Math.round(machineCondition01 * 100)}%</strong>{' '}
+                      <span className="text-on-surface-variant text-[11px]">
+                        (Rủi ro quá tải: {breakdownRiskPercent}%)
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 bg-surface px-3 py-1.5 rounded-xl shadow-xs text-xs">
+                    <span className="material-symbols-outlined text-secondary text-[18px]">verified</span>
+                    <span>
+                      Hài lòng TB ca:{' '}
+                      <strong className="text-secondary">
+                        {currentLedger.ordersCompleted > 0
+                          ? `${Math.round(getLedgerAverageSatisfaction(currentLedger))}%`
+                          : '95%'}
+                      </strong>
+                    </span>
+                  </div>
+
+                  <button
+                    onClick={spawnRandomCustomerOrder}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-primary text-xs font-semibold transition-all shadow-xs cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">person_add</span>
+                    <span>Gọi khách mới vào quầy</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Recent Order Feedback Toast Banner */}
-            {lastServedResult && (
+            {lastServedResult && activeTab !== 'cafe-3d' && activeTab !== 'city-3d' && (
               <div className="bg-milk-foam border-2 border-primary-container/30 rounded-2xl px-5 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div
@@ -958,6 +1312,176 @@ export function App() {
                   Đóng
                 </button>
               </div>
+            )}
+
+            {/* ================= LIVING MINI CITY 3D WORLD ================= */}
+            {activeTab === 'city-3d' && (
+              <City3DViewport
+                cityState={cityState}
+                isPaused={isPaused}
+                playerCashVND={cashVND}
+                recipesCount={recipes.length}
+                upgradesPurchasedIds={upgrades.filter((u) => u.isPurchased).map((u) => u.id)}
+                onPlayerMove={(x, z, facingY, activeInteriorId) => {
+                  cityStateRef.current.playerPosition = [x, z];
+                  cityStateRef.current.playerFacingY = facingY;
+                  cityStateRef.current.activeInteriorId = activeInteriorId;
+                }}
+                onCameraStateChange={(cameraMode, cameraStyle, activeOverlayLayers, qualityProfile) => {
+                  cityStateRef.current.cameraMode = cameraMode;
+                  cityStateRef.current.cameraStyle = cameraStyle;
+                  cityStateRef.current.activeOverlayLayers = activeOverlayLayers;
+                  cityStateRef.current.qualityProfile = qualityProfile;
+                }}
+                onEnterInterior={(buildingId, returnPos) => {
+                  cityStateRef.current.activeInteriorId = buildingId;
+                  cityStateRef.current.exteriorReturnPos = returnPos;
+                  setCityState({ ...cityStateRef.current });
+                }}
+                onExitInterior={() => {
+                  if (cityStateRef.current.exteriorReturnPos) {
+                    cityStateRef.current.playerPosition = cityStateRef.current.exteriorReturnPos;
+                  }
+                  cityStateRef.current.activeInteriorId = null;
+                  cityStateRef.current.exteriorReturnPos = null;
+                  setCityState({ ...cityStateRef.current });
+                }}
+                onEnterBrewAndDream={() => setActiveTab('cafe-3d')}
+                onOpenPosQueue={() => setActiveTab('pos-counter')}
+                onOpenBaristaStation={() => setActiveTab('barista-station')}
+                onOpenCityTab={(sub) => {
+                  setCitySubView(sub);
+                  setActiveTab('city-hub');
+                }}
+                onInteractBuildingAction={(bId) => handleInteractBuildingAction(bId)}
+                onBuyPastryFromBakery={(itemId, isWholesale) =>
+                  handleBuyFromCityBusiness('biz_bakery', itemId, isWholesale ? 2 : 1, isWholesale)
+                }
+                onTalkCitizen={(npcId) => {
+                  const cit = cityStateRef.current.citizens[npcId];
+                  if (cit) {
+                    cit.needs.social = Math.min(100, cit.needs.social + 15);
+                    showNotice(`${cit.name} (${cit.roleLabel}): “${cit.lastThought}”`);
+                    setCityState({ ...cityStateRef.current });
+                  }
+                }}
+                onTriggerSpawnAtCafe={(npcId) => {
+                  spawnCitizenOrderAtCafe(npcId);
+                  showNotice('Đã mời cư dân ghé Brew & Dream! Đơn mới đã vào hàng đợi POS.');
+                }}
+                onBuilderCashDelta={(deltaVND, noticeMsg) => {
+                  if (deltaVND !== 0) {
+                    setCashVND((c) => Math.max(0, c + deltaVND));
+                  }
+                  setCityState({ ...cityStateRef.current });
+                  if (noticeMsg) showNotice(noticeMsg);
+                }}
+                onNotify={showNotice}
+              />
+            )}
+
+            {/* ================= CITY HUB DASHBOARDS (MAP, BUILDINGS, CITIZENS, ECONOMY, SAVE) ================= */}
+            {activeTab === 'city-hub' && (
+              <CityPanels
+                subView={citySubView}
+                onChangeSubView={setCitySubView}
+                cityState={cityState}
+                playerCashVND={cashVND}
+                onSetTimeScale={(scale) => {
+                  cityStateRef.current.clock.timeScale = scale;
+                  setCityState({ ...cityStateRef.current });
+                }}
+                onSetWeatherManual={(w) => {
+                  cityStateRef.current.weather.current = w;
+                  cityStateRef.current.weather.temperatureC =
+                    w === 'Sunny' ? 30 : w === 'Cloudy' ? 25 : 21;
+                  setCityState({ ...cityStateRef.current });
+                }}
+                onBuyFromBusiness={handleBuyFromCityBusiness}
+                onDispatchWaste={handleDispatchWaste}
+                onVisitClinic={handleVisitClinic}
+                onRestInPark={handleRestInPark}
+                onLaunchEvent={handleLaunchCityEvent}
+                onInviteCitizenToCafe={(npcId) => {
+                  spawnCitizenOrderAtCafe(npcId);
+                  showNotice('Cư dân đã đặt món tại quầy POS của Brew & Dream!');
+                }}
+                onOpenBrewPos={() => setActiveTab('pos-counter')}
+                onOpen3DCity={() => setActiveTab('city-3d')}
+                onSaveNow={() => {
+                  const ok = saveGameToLocalStorage(buildSaveEnvelope());
+                  showNotice(ok ? 'Đã lưu toàn bộ trạng thái Thành Phố vào trình duyệt!' : 'Lỗi lưu dữ liệu.');
+                }}
+                onLoadSave={() => {
+                  const loaded = loadGameFromLocalStorage();
+                  if (!loaded) {
+                    showNotice('Chưa có bản lưu Thành Phố nào.');
+                    return;
+                  }
+                  cityStateRef.current = loaded.cityState;
+                  setCityState({ ...loaded.cityState });
+                  if (loaded.shopSnapshot) {
+                    setCashVND(loaded.shopSnapshot.cashVND);
+                    setReputationScore(loaded.shopSnapshot.reputationScore);
+                    setCurrentDay(loaded.shopSnapshot.currentDay);
+                    setCurrentShift(loaded.shopSnapshot.currentShift);
+                  }
+                  showNotice(`Đã khôi phục bản lưu Ngày ${loaded.cityState.clock.day}.`);
+                }}
+                onResetCity={() => {
+                  const fresh = createInitialCityState(cashVND);
+                  cityStateRef.current = fresh;
+                  setCityState(fresh);
+                  showNotice('Đã khởi tạo lại toàn bộ Brew & Dream Town về trạng thái ban đầu.');
+                }}
+                onExportJson={() => {
+                  const dataStr = JSON.stringify(buildSaveEnvelope(), null, 2);
+                  const blob = new Blob([dataStr], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `brew-and-dream-town-day-${cityState.clock.day}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  showNotice('Đã tải xuống tệp sao lưu JSON!');
+                }}
+                onImportJson={(jsonText) => {
+                  try {
+                    const parsed = migrateSavePayload(JSON.parse(jsonText));
+                    if (!parsed) {
+                      showNotice('Tệp JSON không hợp lệ.');
+                      return;
+                    }
+                    cityStateRef.current = parsed.cityState;
+                    setCityState({ ...parsed.cityState });
+                    saveGameToLocalStorage(parsed);
+                    showNotice('Đã nhập bản lưu JSON thành công!');
+                  } catch {
+                    showNotice('Không thể đọc tệp JSON.');
+                  }
+                }}
+              />
+            )}
+
+            {/* ================= TAB 0: 3D CAFE FLOOR & INTERACTIVE CHARACTERS ================= */}
+            {activeTab === 'cafe-3d' && (
+              <Cafe3DScene
+                orderQueue={orderQueue}
+                selectedTicketId={selectedTicketId}
+                recipes={recipes}
+                lastServedResult={lastServedResult}
+                currentShift={currentShift}
+                upgrades={upgrades}
+                startupConfig={startupConfig}
+                isPaused={isPaused}
+                onSelectTicket={(ticketId) => setSelectedTicketId(ticketId)}
+                onServeQuick={(ticketId) => handleServeCurrentOrder('quick-pos', ticketId)}
+                onOpenBarista={(ticketId) => {
+                  setSelectedTicketId(ticketId);
+                  setActiveTab('barista-station');
+                }}
+                onSpawnCustomer={spawnRandomCustomerOrder}
+              />
             )}
 
             {/* ================= TAB 1: POS COUNTER (3-COLUMN STITCH DESIGN) ================= */}
