@@ -48,6 +48,7 @@ import {
   CityViewportProps,
   DistrictId,
   ModularBuildingCategory,
+  NPCAnimationState,
   OverlayLayerKey,
   PlacementValidationResult,
   QualityProfile,
@@ -157,6 +158,7 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
   const [activeDistrictId, setActiveDistrictId] = useState<DistrictId | 'overview'>('overview');
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>('bld_brew_dream');
   const [selectedCitizenId, setSelectedCitizenId] = useState<string | null>(null);
+  const [followedNpcId, setFollowedNpcId] = useState<string | null>(props.cityState.followedNpcId ?? null);
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>('plot_d06_west');
   const [selectedRoadId, setSelectedRoadId] = useState<string | null>(null);
   const [selectedDecoId, setSelectedDecoId] = useState<string | null>(null);
@@ -183,12 +185,15 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
   const camHeightRef = useRef<number>(camHeight);
   const selectedBuildingRef = useRef<string | null>(selectedBuildingId);
   const selectedCitizenRef = useRef<string | null>(selectedCitizenId);
+  const followedNpcRef = useRef<string | null>(followedNpcId);
   const buildToolRef = useRef<BuildToolMode>(buildTool);
   const placementRotationRef = useRef<number>(placementRotation);
   const freeDecoPlacementRef = useRef<boolean>(freeDecoPlacement);
   const hoverWorldPosRef = useRef<[number, number]>([2, -33]);
   const nearbyInteractableRef = useRef<UnifiedInteractable | null>(null);
   const nearbyCitizenRef = useRef<string | null>(null);
+
+  followedNpcRef.current = followedNpcId;
 
   cameraModeRef.current = cameraMode;
   cameraStyleRef.current = cameraStyle;
@@ -271,15 +276,33 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
     cameraGoalRef.current.active = true;
   }, []);
 
+  const toggleFollowNpc = useCallback((npcId: string | null) => {
+    setFollowedNpcId(npcId);
+    followedNpcRef.current = npcId;
+    propsRef.current.onFollowCitizen?.(npcId);
+    if (npcId) {
+      setSelectedCitizenId(npcId);
+      setSelectedBuildingId(null);
+      setCameraMode('inspection');
+    }
+  }, []);
+
   const focusBuilding = useCallback((buildingId: string) => {
+    setFollowedNpcId(null);
+    followedNpcRef.current = null;
+    propsRef.current.onFollowCitizen?.(null);
+
     const def = BUILDING_BY_ID[buildingId];
-    if (!def) return;
+    const dyn = propsRef.current.cityState.constructedBuildings?.[buildingId];
+    const center = def?.center ?? dyn?.center;
+    const distId = def?.districtId ?? dyn?.districtId;
+    if (!center) return;
     setSelectedBuildingId(buildingId);
     setSelectedCitizenId(null);
     setCameraMode('inspection');
-    const zOffset = def.districtId === 'dist_03_commercial' || def.districtId === 'dist_05_service' ? -15 : 15;
-    cameraGoalRef.current.pos.set(def.center[0] + 6, 11, def.center[1] + zOffset);
-    cameraGoalRef.current.target.set(def.center[0], 1.8, def.center[1]);
+    const zOffset = distId === 'dist_03_commercial' || distId === 'dist_05_service' ? -15 : 15;
+    cameraGoalRef.current.pos.set(center[0] + 6, 11, center[1] + zOffset);
+    cameraGoalRef.current.target.set(center[0], 1.8, center[1]);
     cameraGoalRef.current.durationLeft = 0.55;
     cameraGoalRef.current.active = true;
   }, []);
@@ -544,17 +567,33 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
     };
     applyShopUpgrades(propsRef.current.upgradesPurchasedIds);
 
-    // Build 16 Citizen 3D Rigs + Umbrellas
+    // Dynamic Citizen 3D Rigs + Umbrellas (with Phase 16 visual diversity overrides)
     const citizenRigs = new Map<
       string,
       { rig: CharacterActorRig; umbrella: THREE.Group; walkCycle: number }
     >();
-    for (const cit of Object.values(propsRef.current.cityState.citizens)) {
+    const spawnCitizenRig = (cit: CitizenState) => {
+      const vp = cit.visualProfile;
       const rig = buildCharacterActorRig(
         `cit_${cit.npcId}`,
-        cit.archetypeId,
+        vp?.baseSpecId ?? cit.archetypeId,
         cafeTextures.contactShadow,
-        !isSoftwareGl
+        !isSoftwareGl,
+        vp
+          ? {
+              skinHex: vp.skinHex,
+              hairHex: vp.hairHex,
+              topHex: vp.topHex,
+              topAccentHex: vp.topAccentHex,
+              bottomHex: vp.bottomHex,
+              heightScale: vp.heightScale,
+              hairStyle: vp.hairStyle,
+              outfitStyle: vp.outfitStyle,
+              hasGlasses: vp.hasGlasses,
+              hasBackpack: vp.hasBackpack,
+              hasHeadphones: vp.hasHeadphones,
+            }
+          : undefined
       );
       rig.root.position.set(cit.x, 0, cit.z);
       rig.root.rotation.y = cit.facingY;
@@ -564,6 +603,10 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
       rig.root.add(umbrella);
       scene.add(rig.root);
       citizenRigs.set(cit.npcId, { rig, umbrella, walkCycle: Math.random() * 6 });
+    };
+
+    for (const cit of Object.values(propsRef.current.cityState.citizens)) {
+      spawnCitizenRig(cit);
     }
 
     // Build Third-Person Player Avatar (Brew & Dream Owner)
@@ -802,6 +845,7 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
 
     function animateLimbs(
       rig: CharacterActorRig,
+      animState: NPCAnimationState,
       speedRatio: number,
       phase: number,
       elapsed: number,
@@ -809,14 +853,80 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
     ) {
       const bodies = rig.companion ? [rig.primary, rig.companion] : [rig.primary];
       for (const body of bodies) {
-        if (speedRatio > 0.05) {
-          const swing = Math.sin(phase) * (0.48 + speedRatio * 0.22);
+        if (animState === 'walk' || animState === 'run' || animState === 'carry' || speedRatio > 0.05) {
+          const amp = animState === 'run' ? 0.68 : 0.48 + speedRatio * 0.2;
+          const swing = Math.sin(phase) * amp;
           body.leftLeg.rotation.x = swing;
           body.rightLeg.rotation.x = -swing;
-          body.leftArm.rotation.x = -swing * 0.72;
-          body.rightArm.rotation.x = swing * 0.72;
+          body.leftArm.rotation.x = animState === 'carry' ? -0.55 : -swing * 0.72;
+          body.rightArm.rotation.x = animState === 'carry' ? -0.55 : swing * 0.72;
+          body.leftArm.rotation.z = THREE.MathUtils.damp(body.leftArm.rotation.z, 0, 8, dt);
+          body.rightArm.rotation.z = THREE.MathUtils.damp(body.rightArm.rotation.z, 0, 8, dt);
+          body.hipsGroup.position.y = THREE.MathUtils.damp(body.hipsGroup.position.y, 0.72, 10, dt);
           body.torsoGroup.position.y = Math.abs(Math.cos(phase)) * (0.03 + speedRatio * 0.025);
+          body.torsoGroup.rotation.x = THREE.MathUtils.damp(
+            body.torsoGroup.rotation.x,
+            animState === 'run' ? 0.12 : 0.02,
+            8,
+            dt
+          );
+        } else if (animState === 'sit' || animState === 'eat' || animState === 'drink') {
+          // Seated / dining / coffee sipping posture
+          body.hipsGroup.position.y = THREE.MathUtils.damp(body.hipsGroup.position.y, 0.56, 10, dt);
+          body.leftLeg.rotation.x = THREE.MathUtils.damp(body.leftLeg.rotation.x, -1.15, 10, dt);
+          body.rightLeg.rotation.x = THREE.MathUtils.damp(body.rightLeg.rotation.x, -1.15, 10, dt);
+          const sipWave =
+            animState === 'drink' || animState === 'eat'
+              ? -0.85 + Math.sin(elapsed * 3.0) * 0.25
+              : -0.35;
+          body.rightArm.rotation.x = THREE.MathUtils.damp(body.rightArm.rotation.x, sipWave, 8, dt);
+          body.leftArm.rotation.x = THREE.MathUtils.damp(body.leftArm.rotation.x, -0.35, 8, dt);
+          body.torsoGroup.position.y = Math.sin(elapsed * 1.6) * 0.01;
+          body.torsoGroup.rotation.x = THREE.MathUtils.damp(body.torsoGroup.rotation.x, 0.06, 8, dt);
+        } else if (animState === 'talk' || animState === 'gesture') {
+          body.hipsGroup.position.y = THREE.MathUtils.damp(body.hipsGroup.position.y, 0.72, 10, dt);
+          body.leftLeg.rotation.x = THREE.MathUtils.damp(body.leftLeg.rotation.x, 0, 8, dt);
+          body.rightLeg.rotation.x = THREE.MathUtils.damp(body.rightLeg.rotation.x, 0, 8, dt);
+          const g = Math.sin(elapsed * 5.2) * 0.42 - 0.35;
+          body.leftArm.rotation.x = THREE.MathUtils.damp(body.leftArm.rotation.x, g, 10, dt);
+          body.rightArm.rotation.x = THREE.MathUtils.damp(body.rightArm.rotation.x, -g - 0.25, 10, dt);
+          body.rightArm.rotation.z = THREE.MathUtils.damp(
+            body.rightArm.rotation.z,
+            animState === 'gesture' ? -0.35 : -0.1,
+            8,
+            dt
+          );
+          body.torsoGroup.rotation.x = THREE.MathUtils.damp(
+            body.torsoGroup.rotation.x,
+            Math.sin(elapsed * 3.4) * 0.05,
+            8,
+            dt
+          );
+        } else if (animState === 'work' || animState === 'shop') {
+          body.hipsGroup.position.y = THREE.MathUtils.damp(body.hipsGroup.position.y, 0.72, 10, dt);
+          body.leftLeg.rotation.x = THREE.MathUtils.damp(body.leftLeg.rotation.x, 0, 8, dt);
+          body.rightLeg.rotation.x = THREE.MathUtils.damp(body.rightLeg.rotation.x, 0, 8, dt);
+          body.leftArm.rotation.x = THREE.MathUtils.damp(
+            body.leftArm.rotation.x,
+            -0.45 + Math.sin(elapsed * 4.2) * 0.14,
+            8,
+            dt
+          );
+          body.rightArm.rotation.x = THREE.MathUtils.damp(
+            body.rightArm.rotation.x,
+            -0.45 - Math.sin(elapsed * 4.2) * 0.14,
+            8,
+            dt
+          );
+          body.torsoGroup.rotation.x = THREE.MathUtils.damp(body.torsoGroup.rotation.x, 0.08, 8, dt);
+        } else if (animState === 'sleep') {
+          body.hipsGroup.position.y = THREE.MathUtils.damp(body.hipsGroup.position.y, 0.45, 8, dt);
+          body.torsoGroup.rotation.x = THREE.MathUtils.damp(body.torsoGroup.rotation.x, 0.35, 8, dt);
+          body.leftArm.rotation.x = THREE.MathUtils.damp(body.leftArm.rotation.x, -0.2, 8, dt);
+          body.rightArm.rotation.x = THREE.MathUtils.damp(body.rightArm.rotation.x, -0.2, 8, dt);
         } else {
+          // 'idle' | 'stand' | 'turn'
+          body.hipsGroup.position.y = THREE.MathUtils.damp(body.hipsGroup.position.y, 0.72, 10, dt);
           body.leftLeg.rotation.x = THREE.MathUtils.damp(body.leftLeg.rotation.x, 0, 8, dt);
           body.rightLeg.rotation.x = THREE.MathUtils.damp(body.rightLeg.rotation.x, 0, 8, dt);
           body.leftArm.rotation.x = THREE.MathUtils.damp(
@@ -831,7 +941,10 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
             6,
             dt
           );
+          body.leftArm.rotation.z = THREE.MathUtils.damp(body.leftArm.rotation.z, 0, 8, dt);
+          body.rightArm.rotation.z = THREE.MathUtils.damp(body.rightArm.rotation.z, 0, 8, dt);
           body.torsoGroup.position.y = Math.sin(elapsed * 2.0) * 0.015;
+          body.torsoGroup.rotation.x = THREE.MathUtils.damp(body.torsoGroup.rotation.x, 0, 8, dt);
         }
       }
     }
@@ -1011,29 +1124,94 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
         camera.position.lerp(_vCamGoal, camLambda);
         controls.target.lerp(_vPivot, 1 - Math.exp(-12 * dt));
         camera.lookAt(controls.target);
-      } else if (cameraGoalRef.current.active) {
-        const lambda = 1 - Math.exp(-5.0 * dt);
-        camera.position.lerp(cameraGoalRef.current.pos, lambda);
-        controls.target.lerp(cameraGoalRef.current.target, lambda);
-        cameraGoalRef.current.durationLeft -= dt;
-        if (
-          cameraGoalRef.current.durationLeft <= 0 ||
-          (camera.position.distanceTo(cameraGoalRef.current.pos) < 0.2 &&
-            controls.target.distanceTo(cameraGoalRef.current.target) < 0.2)
-        ) {
-          cameraGoalRef.current.active = false;
+      }
+
+      // Handle pending focus from CityPanels (Follow NPC / View Home / View Workplace)
+      if (cityState.pendingFocusNpcId && cityState.citizens[cityState.pendingFocusNpcId]) {
+        const targetId = cityState.pendingFocusNpcId;
+        setFollowedNpcId(targetId);
+        followedNpcRef.current = targetId;
+        setSelectedCitizenId(targetId);
+        setSelectedBuildingId(null);
+        setCameraMode('inspection');
+        propsRef.current.onConsumePendingFocus?.();
+      } else if (cityState.pendingFocusBuildingId) {
+        const bId = cityState.pendingFocusBuildingId;
+        const bDef = BUILDING_BY_ID[bId];
+        const bDyn = cityState.constructedBuildings?.[bId];
+        const center = bDef?.center ?? bDyn?.center;
+        if (center) {
+          setFollowedNpcId(null);
+          followedNpcRef.current = null;
+          setSelectedBuildingId(bId);
+          setSelectedCitizenId(null);
+          setCameraMode('inspection');
+          cameraGoalRef.current.pos.set(center[0] + 6, 11, center[1] + 15);
+          cameraGoalRef.current.target.set(center[0], 1.8, center[1]);
+          cameraGoalRef.current.durationLeft = 0.6;
+          cameraGoalRef.current.active = true;
+        }
+        propsRef.current.onConsumePendingFocus?.();
+      }
+
+      if (cameraModeRef.current !== 'exploration') {
+        const followed = followedNpcRef.current ? cityState.citizens[followedNpcRef.current] : undefined;
+        if (followed) {
+          const prevTargetX = controls.target.x;
+          const prevTargetZ = controls.target.z;
+          const nextTx = THREE.MathUtils.damp(prevTargetX, followed.x, 7, dt);
+          const nextTz = THREE.MathUtils.damp(prevTargetZ, followed.z, 7, dt);
+          const nextTy = THREE.MathUtils.damp(controls.target.y, 1.3, 7, dt);
+          camera.position.x += nextTx - prevTargetX;
+          camera.position.z += nextTz - prevTargetZ;
+          controls.target.set(nextTx, nextTy, nextTz);
+        } else if (cameraGoalRef.current.active) {
+          const lambda = 1 - Math.exp(-5.0 * dt);
+          camera.position.lerp(cameraGoalRef.current.pos, lambda);
+          controls.target.lerp(cameraGoalRef.current.target, lambda);
+          cameraGoalRef.current.durationLeft -= dt;
+          if (
+            cameraGoalRef.current.durationLeft <= 0 ||
+            (camera.position.distanceTo(cameraGoalRef.current.pos) < 0.2 &&
+              controls.target.distanceTo(cameraGoalRef.current.target) < 0.2)
+          ) {
+            cameraGoalRef.current.active = false;
+          }
         }
       }
 
-      animateLimbs(playerRig, playerSpeedRatio, playerWalkPhase, elapsed, dt);
+      animateLimbs(
+        playerRig,
+        playerSpeedRatio > 0.05 ? (playerSpeedRatio > 0.8 ? 'run' : 'walk') : 'idle',
+        playerSpeedRatio,
+        playerWalkPhase,
+        elapsed,
+        dt
+      );
 
-      // Update 16 Citizen Rigs with Simulation LOD
+      // Reconcile dynamically created or removed citizens (newly built housing!)
+      for (const cit of Object.values(cityState.citizens)) {
+        if (!citizenRigs.has(cit.npcId)) {
+          spawnCitizenRig(cit);
+        }
+      }
+      for (const [npcId, entry] of citizenRigs.entries()) {
+        if (!cityState.citizens[npcId]) {
+          scene.remove(entry.rig.root);
+          citizenRigs.delete(npcId);
+        }
+      }
+
+      // Update Citizen Rigs with Simulation LOD & 14-state procedural Animation FSM
       const camPos = camera.position;
       for (const [npcId, entry] of citizenRigs.entries()) {
         const cit: CitizenState | undefined = cityState.citizens[npcId];
         if (!cit) continue;
 
-        const visibleOutside = cit.isOutdoors || cit.currentBuildingId === 'bld_park_plaza';
+        const visibleOutside =
+          cit.isOutdoors ||
+          cit.currentBuildingId === 'bld_park_plaza' ||
+          cit.currentBuildingId === 'bld_brew_dream';
         entry.rig.root.visible = visibleOutside;
         if (!visibleOutside) continue;
 
@@ -1043,19 +1221,28 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
         entry.rig.root.position.z = THREE.MathUtils.damp(prevZ, cit.z, 12, dt);
         entry.rig.root.rotation.y = cit.facingY;
 
-        const isMoving = cit.waypointIndex < cit.waypointIds.length;
+        const isMoving = cit.waypointIndex < cit.waypointIds.length && !cit.activeInteractionId;
         if (isMoving) entry.walkCycle += dt * cit.walkSpeed * 3.8;
-        animateLimbs(entry.rig, isMoving ? 0.65 : 0, entry.walkCycle, elapsed, dt);
+        animateLimbs(
+          entry.rig,
+          cit.animationState ?? (isMoving ? 'walk' : 'idle'),
+          isMoving ? 0.65 : 0,
+          entry.walkCycle,
+          elapsed,
+          dt
+        );
 
         entry.umbrella.visible = cit.umbrellaOpen;
 
         const ringMat = entry.rig.selectionRing.material as THREE.MeshBasicMaterial;
-        ringMat.opacity = selectedCitizenRef.current === npcId ? 0.85 : 0;
+        const isFocus = selectedCitizenRef.current === npcId || followedNpcRef.current === npcId;
+        ringMat.opacity = isFocus ? 0.9 : 0;
 
         const distToCamSq = entry.rig.root.position.distanceToSquared(camPos);
         if (distToCamSq < 1024) {
           let expr: ExpressionType = 'neutral';
           if (cit.needs.health < 50) expr = 'impatient';
+          else if (cit.activeInteractionId) expr = 'happy';
           else if (cit.currentActivity === 'VisitingCafe' || cit.currentActivity === 'EventGathering')
             expr = 'delighted';
           else if (cit.currentActivity === 'RelaxingInPark') expr = 'happy';
@@ -2274,23 +2461,71 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
             </div>
           ) : inspectedCitizen ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+              <div className="flex flex-col gap-1 min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap text-xs">
                   <span className="font-quicksand text-base font-bold text-primary">
                     {inspectedCitizen.name}
                   </span>
-                  <span className="text-on-surface-variant">{inspectedCitizen.roleLabel}</span>
+                  <span className="text-on-surface-variant">
+                    {inspectedCitizen.roleLabel} · {inspectedCitizen.occupationKey}
+                  </span>
                   <span aria-hidden="true">·</span>
-                  <span className="font-semibold text-secondary">{inspectedCitizen.currentActivity}</span>
+                  <span className="font-semibold text-secondary">
+                    {inspectedCitizen.fsmState} ({inspectedCitizen.animationState})
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums font-bold text-primary">
                     Ví: {inspectedCitizen.walletVND.toLocaleString('vi-VN')} đ
                   </span>
+                  {cityState.regularCustomers[inspectedCitizen.npcId] && (
+                    <span className="px-2 py-0.5 rounded-md bg-[#6b4226] text-white text-[10px] font-bold">
+                      Khách {cityState.regularCustomers[inspectedCitizen.npcId].loyaltyTier} ({cityState.regularCustomers[inspectedCitizen.npcId].visitCount} lần)
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 flex-wrap text-[11px] text-on-surface-variant tabular-nums">
+                  <span>Đói: {Math.round(inspectedCitizen.needs.hunger)}%</span>
+                  <span>·</span>
+                  <span>Năng lượng: {Math.round(inspectedCitizen.needs.energy)}%</span>
+                  <span>·</span>
+                  <span>Xã hội: {Math.round(inspectedCitizen.needs.social)}%</span>
+                  <span>·</span>
+                  <span>Vệ sinh: {Math.round(inspectedCitizen.needs.hygiene)}%</span>
+                  <span>·</span>
+                  <span>Giải trí: {Math.round(inspectedCitizen.needs.entertainment)}%</span>
+                  <span>·</span>
+                  <span>Nhà: {BUILDING_BY_ID[inspectedCitizen.homeBuildingId]?.name ?? inspectedCitizen.homeBuildingId}</span>
                 </div>
                 <p className="text-xs text-on-surface-variant truncate">“{inspectedCitizen.lastThought}”</p>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                <button
+                  onClick={() =>
+                    toggleFollowNpc(
+                      followedNpcId === inspectedCitizen.npcId ? null : inspectedCitizen.npcId
+                    )
+                  }
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap ${
+                    followedNpcId === inspectedCitizen.npcId
+                      ? 'bg-[#c84b31] text-white'
+                      : 'bg-[#6b4226] text-white'
+                  }`}
+                >
+                  {followedNpcId === inspectedCitizen.npcId ? 'Dừng theo dõi' : 'Theo dõi NPC'}
+                </button>
+                <button
+                  onClick={() => focusBuilding(inspectedCitizen.homeBuildingId)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#d5c3b9] bg-white hover:bg-[#f7edde] text-xs font-semibold text-on-surface cursor-pointer whitespace-nowrap"
+                >
+                  Xem Nhà
+                </button>
+                <button
+                  onClick={() => focusBuilding(inspectedCitizen.jobBuildingId)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#d5c3b9] bg-white hover:bg-[#f7edde] text-xs font-semibold text-on-surface cursor-pointer whitespace-nowrap"
+                >
+                  Xem Nơi làm
+                </button>
                 <button
                   onClick={() => props.onTalkCitizen(inspectedCitizen.npcId)}
                   className="px-3 py-1.5 rounded-lg bg-[#8a57ea] hover:bg-[#7543d6] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
@@ -2301,13 +2536,13 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
                   onClick={() => props.onTriggerSpawnAtCafe(inspectedCitizen.npcId)}
                   className="px-3 py-1.5 rounded-lg bg-[#39693b] hover:bg-[#2d542f] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
-                  Mời ghé Brew &amp; Dream
+                  Mời ghé Quán
                 </button>
                 <button
                   onClick={() => props.onOpenCityTab('citizens')}
-                  className="px-3 py-1.5 rounded-lg border border-[#d5c3b9] bg-white hover:bg-[#f7edde] text-xs font-semibold text-on-surface cursor-pointer whitespace-nowrap"
+                  className="px-2.5 py-1.5 rounded-lg border border-[#d5c3b9] bg-white hover:bg-[#f7edde] text-xs font-semibold text-on-surface cursor-pointer whitespace-nowrap"
                 >
-                  Lịch trình
+                  Hồ sơ
                 </button>
               </div>
             </div>

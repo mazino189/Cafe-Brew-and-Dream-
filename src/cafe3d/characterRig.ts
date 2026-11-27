@@ -838,9 +838,11 @@ export function buildCharacterActorRig(
   actorId: string,
   archetypeId: string,
   contactShadowTex: THREE.CanvasTexture,
-  enableShadows: boolean
+  enableShadows: boolean,
+  visualOverrides?: Partial<NPCVisualSpec>
 ): CharacterActorRig {
-  const spec = NPC_VISUAL_SPECS[archetypeId] ?? NPC_VISUAL_SPECS.npc_chi_hanh;
+  const baseSpec = NPC_VISUAL_SPECS[archetypeId] ?? NPC_VISUAL_SPECS.npc_chi_hanh;
+  const spec: NPCVisualSpec = visualOverrides ? { ...baseSpec, ...visualOverrides } : baseSpec;
   const root = new THREE.Group();
   root.name = `Actor_${actorId}`;
 

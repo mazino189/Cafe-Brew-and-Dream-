@@ -47,6 +47,7 @@ import {
   CITY_SAVE_VERSION,
   getArchetypeForCitizen,
 } from './city/cityWorldData';
+import { recordBrewDreamVisit } from './city/npcSocialAndBusiness';
 import { CitySimulationState } from './city/types';
 import { City3DViewport } from './city3d/City3DViewport';
 import { CityPanels, CitySubView } from './components/CityPanels';
@@ -677,8 +678,20 @@ export function App() {
     const matchingCitizen = Object.values(cityStateRef.current.citizens).find(
       (c) => c.name === targetTicket.npc.archetypeName
     );
-    if (matchingCitizen && matchingCitizen.walletVND >= totalPrice) {
-      matchingCitizen.walletVND -= totalPrice;
+    if (matchingCitizen) {
+      if (matchingCitizen.walletVND >= totalPrice) {
+        matchingCitizen.walletVND -= totalPrice;
+      }
+      recordBrewDreamVisit(
+        cityStateRef.current,
+        matchingCitizen.npcId,
+        targetRecipe.drinkName,
+        totalPrice,
+        evalOutput.finalSatisfactionScore,
+        'staff_chu_quan'
+      );
+      matchingCitizen.needs.hunger = Math.min(100, matchingCitizen.needs.hunger + 12);
+      matchingCitizen.needs.social = Math.min(100, matchingCitizen.needs.social + 10);
     }
     const txSeq = cityStateRef.current.nextTransactionSeq;
     cityStateRef.current.nextTransactionSeq = txSeq + 1;
@@ -1369,6 +1382,15 @@ export function App() {
                   spawnCitizenOrderAtCafe(npcId);
                   showNotice('Đã mời cư dân ghé Brew & Dream! Đơn mới đã vào hàng đợi POS.');
                 }}
+                onFollowCitizen={(npcId) => {
+                  cityStateRef.current.followedNpcId = npcId;
+                  setCityState({ ...cityStateRef.current });
+                }}
+                onConsumePendingFocus={() => {
+                  cityStateRef.current.pendingFocusNpcId = null;
+                  cityStateRef.current.pendingFocusBuildingId = null;
+                  setCityState({ ...cityStateRef.current });
+                }}
                 onBuilderCashDelta={(deltaVND, noticeMsg) => {
                   if (deltaVND !== 0) {
                     setCashVND((c) => Math.max(0, c + deltaVND));
@@ -1408,6 +1430,18 @@ export function App() {
                 }}
                 onOpenBrewPos={() => setActiveTab('pos-counter')}
                 onOpen3DCity={() => setActiveTab('city-3d')}
+                onFollowNpcIn3D={(npcId) => {
+                  cityStateRef.current.followedNpcId = npcId;
+                  cityStateRef.current.pendingFocusNpcId = npcId;
+                  setCityState({ ...cityStateRef.current });
+                  setActiveTab('city-3d');
+                }}
+                onFocusBuildingIn3D={(buildingId) => {
+                  cityStateRef.current.followedNpcId = null;
+                  cityStateRef.current.pendingFocusBuildingId = buildingId;
+                  setCityState({ ...cityStateRef.current });
+                  setActiveTab('city-3d');
+                }}
                 onSaveNow={() => {
                   const ok = saveGameToLocalStorage(buildSaveEnvelope());
                   showNotice(ok ? 'Đã lưu toàn bộ trạng thái Thành Phố vào trình duyệt!' : 'Lỗi lưu dữ liệu.');

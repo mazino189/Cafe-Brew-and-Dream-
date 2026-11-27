@@ -7,6 +7,7 @@ import {
   CITY_SAVE_VERSION,
   CITY_VEHICLE_ROUTES,
   CROSSWALK_ZONES,
+  getDistrictForPoint,
   PEDESTRIAN_NODES,
 } from './cityWorldData';
 import { createInitialLandPlots } from './constructionData';
@@ -20,15 +21,40 @@ import {
   stepConstructionTimers,
 } from './constructionSystem';
 import {
+  buildCitizenVisualProfile,
+  CITIZEN_ARCHETYPES,
+  createInitialCitizenNeeds,
+  NEED_RULES,
+  splitVietnameseName,
+} from './npcArchetypes';
+import {
+  addCitizenMemory,
+  cancelCitizenInteraction,
+  deriveFsmAndAnimationState,
+  evaluateCitizenDecision,
+  getTotalSimMinutes,
+  processIdempotentPayroll,
+  reconcileJobs,
+  reconcileResidences,
+  recordBrewDreamVisit,
+  releaseCitizenSlots,
+  reserveInteractionSlot,
+  seedAllInitialRelationships,
+  simulateAbstractCitizenElapsed,
+  stepNpcGroups,
+  stepSocialInteractions,
+} from './npcSocialAndBusiness';
+import {
+  AgeCategory,
   BuildingRuntimeState,
   BusinessState,
-  CitizenActivity,
   CitizenScheduleBlock,
   CitizenState,
   CitySimulationState,
   CityTransaction,
   ConstructedBuildingRecord,
   DayPhase,
+  OccupationArchetypeId,
   VehicleEntity,
   WeatherType,
 } from './types';
@@ -404,6 +430,28 @@ function makeBusinesses(): Record<string, BusinessState> {
   };
 }
 
+const CITIZEN_OCCUPATION_MAP: Record<
+  string,
+  { occupation: OccupationArchetypeId; ageCategory: AgeCategory; profile: string }
+> = {
+  cit_chi_hanh: { occupation: 'OfficeWorker', ageCategory: 'Adult', profile: 'Trưởng nhóm bận rộn, chuộng cà phê sữa đá buổi sáng.' },
+  cit_minh_khoa: { occupation: 'Student', ageCategory: 'YoungAdult', profile: 'Sinh viên IT làm đồ án & trực bán thời gian ở hiệu sách.' },
+  cit_chu_sau: { occupation: 'RetiredCitizen', ageCategory: 'Senior', profile: 'Cư dân cao tuổi yêu thích cà phê phin và trò chuyện ở công viên.' },
+  cit_co_tu: { occupation: 'ShopOwner', ageCategory: 'Senior', profile: 'Hàng xóm kỹ tính, chú trọng vệ sinh phố phường & nguyên liệu sạch.' },
+  cit_anh_duy: { occupation: 'Barista', ageCategory: 'Adult', profile: 'Chuyên gia thẩm định hương vị và tư vấn F&B khu phố.' },
+  cit_mai_anh: { occupation: 'OfficeWorker', ageCategory: 'YoungAdult', profile: 'Food Vlogger thích săn góc đẹp ở Brew & Dream và tiệm hoa.' },
+  cit_tuan_linh: { occupation: 'OfficeWorker', ageCategory: 'YoungAdult', profile: 'Cặp đôi trẻ yêu thích trà đào cam sả và dạo công viên chiều.' },
+  cit_anh_tai: { occupation: 'DeliveryWorker', ageCategory: 'Adult', profile: 'Tài xế giao vận năng nổ kết nối các cửa hàng quanh phố.' },
+  cit_bao_chau_baker: { occupation: 'Baker', ageCategory: 'YoungAdult', profile: 'Thợ nướng bánh bơ Pháp cung cấp bánh tươi cho toàn khu.' },
+  cit_lan_grocery: { occupation: 'ShopOwner', ageCategory: 'Adult', profile: 'Chủ Tạp Hóa Phố Cổ, đầu mối sữa tươi và hạt Robusta.' },
+  cit_ngoc_florist: { occupation: 'ShopOwner', ageCategory: 'YoungAdult', profile: 'Nghệ nhân cắm hoa tươi trang trí cho quán cà phê & nhà dân.' },
+  cit_bac_si_tam: { occupation: 'Doctor', ageCategory: 'Adult', profile: 'Bác sĩ tận tâm tại Trạm Y Tế khu phố.' },
+  cit_chu_ba_waste: { occupation: 'DeliveryWorker', ageCategory: 'Senior', profile: 'Tổ trưởng Môi trường Đô thị giữ gìn đường phố sạch đẹp.' },
+  cit_thanh_cityhall: { occupation: 'OfficeWorker', ageCategory: 'Adult', profile: 'Cán bộ Tòa Thị Chính điều phối lễ hội & quy hoạch đô thị.' },
+  cit_huyen_bookstore: { occupation: 'Teacher', ageCategory: 'YoungAdult', profile: 'Thủ thư & nhân viên Hiệu Sách Mơ yêu đọc sách bên ly bạc xỉu.' },
+  cit_hung_bus: { occupation: 'DeliveryWorker', ageCategory: 'Adult', profile: 'Tài xế xe buýt Tuyến 01 đưa du khách vào khu phố.' },
+};
+
 function makeCitizen(
   npcId: string,
   archetypeId: string,
@@ -420,26 +468,38 @@ function makeCitizen(
   relationships: Record<string, number>
 ): CitizenState {
   const node = PEDESTRIAN_NODES[initialNodeId] ?? PEDESTRIAN_NODES.sw_n_cafe;
+  const meta = CITIZEN_OCCUPATION_MAP[npcId] ?? {
+    occupation: 'OfficeWorker' as OccupationArchetypeId,
+    ageCategory: 'Adult' as AgeCategory,
+    profile: roleLabel,
+  };
+  const archDef = CITIZEN_ARCHETYPES[meta.occupation];
+  const { firstName, lastName } = splitVietnameseName(name);
+  const personality = { ...archDef.defaultPersonality };
+
   return {
     npcId,
     archetypeId,
+    occupationKey: meta.occupation,
+    firstName,
+    lastName,
+    ageCategory: meta.ageCategory,
+    characterProfile: meta.profile,
     name,
     roleLabel,
     homeBuildingId,
     jobBuildingId,
     salaryPerShiftVND,
     walletVND,
-    needs: {
-      energy: 82,
-      hunger: 78,
-      caffeine: 65,
-      social: 75,
-      health: 94,
-    },
+    needs: createInitialCitizenNeeds(meta.occupation, walletVND),
+    personality,
     preferences,
     relationships,
     schedule,
     currentActivity: 'Working',
+    fsmState: 'Walking',
+    animationState: 'walk',
+    currentDistrictId: getDistrictForPoint(node.x, node.z),
     currentBuildingId: null,
     targetBuildingId: schedule[0]?.targetBuildingId ?? 'bld_brew_dream',
     waypointIds: [initialNodeId],
@@ -453,11 +513,31 @@ function makeCitizen(
     lastThought: thought,
     lastPaydayDay: 1,
     lastPaidShift: ShiftType.Morning,
+    paidShiftKeys: ['D1_Morning'],
     lastCafeOrderMinute: -999,
+    decisionCooldownUntilMinute: -999,
+    lastDecisionScore: 60,
+    activeInterruption: null,
+    activeInteractionId: null,
+    interactionPartnerId: null,
+    groupId: null,
+    importantMemories: [
+      {
+        id: `mem_init_${npcId}`,
+        day: 1,
+        minuteOfDay: 450,
+        category: 'cafe',
+        summary: thought,
+        sentiment: 'positive',
+      },
+    ],
+    visualProfile: buildCitizenVisualProfile(npcId, archetypeId, meta.ageCategory, meta.occupation),
     reservedSlotKey: null,
     stuckSeconds: 0,
     lastProgressX: node.x,
     lastProgressZ: node.z,
+    navRecoveryCount: 0,
+    lastEvalTotalMinutes: 465,
   };
 }
 
@@ -932,7 +1012,7 @@ export function createInitialCityState(playerCashVND = 12450000): CitySimulation
     },
   ];
 
-  return {
+  const state: CitySimulationState = {
     saveVersion: CITY_SAVE_VERSION,
     clock: {
       day: 1,
@@ -981,7 +1061,53 @@ export function createInitialCityState(playerCashVND = 12450000): CitySimulation
     placedDecorations: {},
     buildingLevels: { bld_brew_dream: 1 },
     nextConstructionSeq: 1,
+    residences: {},
+    jobs: {},
+    relationshipRecords: {},
+    slotReservations: {},
+    activeInteractions: {},
+    npcGroups: {},
+    regularCustomers: {
+      cit_chu_sau: {
+        npcId: 'cit_chu_sau',
+        visitCount: 5,
+        lastVisitTotalMinutes: 430,
+        favoriteProducts: ['Cà phê đen phin'],
+        spendingHistoryVND: 110000,
+        satisfactionHistory: [88, 90, 86],
+        knownStaffIds: ['staff_chu_quan'],
+        preferredSeatSlotId: 'cafe_seat_1',
+        loyaltyTier: 'Regular',
+      },
+      cit_chi_hanh: {
+        npcId: 'cit_chi_hanh',
+        visitCount: 3,
+        lastVisitTotalMinutes: 440,
+        favoriteProducts: ['Cà phê sữa đá Sài Gòn'],
+        spendingHistoryVND: 75000,
+        satisfactionHistory: [84, 85],
+        knownStaffIds: ['staff_chu_quan'],
+        preferredSeatSlotId: 'cafe_seat_3',
+        loyaltyTier: 'Familiar',
+      },
+    },
+    npcLodMetrics: {
+      activeNpcCount: 16,
+      abstractNpcCount: 0,
+      activeInteractionsCount: 0,
+      activeReservationsCount: 0,
+      activeGroupsCount: 0,
+      lastStepMs: 0,
+    },
+    followedNpcId: null,
+    pendingFocusBuildingId: null,
+    pendingFocusNpcId: null,
   };
+
+  reconcileResidences(state);
+  reconcileJobs(state);
+  seedAllInitialRelationships(state);
+  return state;
 }
 
 /**
@@ -1071,107 +1197,6 @@ export function recordCityTransaction(
   return true;
 }
 
-function chooseUtilityDestination(citizen: CitizenState, state: CitySimulationState): {
-  activity: CitizenActivity;
-  buildingId: string;
-  thought: string;
-} {
-  const hour = (state.clock.minuteOfDay % 1440) / 60;
-  const isRaining = state.weather.current === 'Rainy';
-
-  // Critical Health Utility overrides schedule
-  if (citizen.needs.health < 45 && isBuildingOpenAtMinute('bld_clinic', state.clock.minuteOfDay)) {
-    return {
-      activity: 'ClinicVisit',
-      buildingId: 'bld_clinic',
-      thought: 'Cảm thấy hơi mệt, mình ghé Trạm Y Tế kiểm tra sức khỏe.',
-    };
-  }
-
-  // Active City Event attraction boost
-  if (state.activeEvent) {
-    const evtDef = CITY_EVENTS.find((e) => e.eventId === state.activeEvent?.eventId);
-    if (
-      evtDef &&
-      hour >= 9 &&
-      hour <= 21 &&
-      citizen.walletVND >= 30000 &&
-      citizen.needs.social < 75 &&
-      !isRaining
-    ) {
-      return {
-        activity: 'EventGathering',
-        buildingId: evtDef.targetBuildingId,
-        thought: `Đang có ${evtDef.title}, ghé góp vui thôi!`,
-      };
-    }
-  }
-
-  // Find matching schedule block
-  const block =
-    citizen.schedule.find((s) => hour >= s.startHour && hour < s.endHour) ??
-    citizen.schedule[citizen.schedule.length - 1];
-
-  let desiredBuilding = block.targetBuildingId;
-  let desiredActivity = block.activity;
-  let thought = block.label;
-
-  // Weather Adaptation: Rain keeps residents indoors / covered cafés instead of open park
-  if (isRaining && desiredBuilding === 'bld_park_plaza') {
-    if (citizen.walletVND >= 28000 && isBuildingOpenAtMinute('bld_brew_dream', state.clock.minuteOfDay)) {
-      desiredBuilding = 'bld_brew_dream';
-      desiredActivity = 'VisitingCafe';
-      thought = 'Trời mưa rồi, vào Brew & Dream trú mưa và uống cà phê ấm!';
-    } else {
-      desiredBuilding = citizen.homeBuildingId;
-      desiredActivity = 'ReturningHome';
-      thought = 'Mưa lớn quá, về nhà trú mưa cho an toàn.';
-    }
-  }
-
-  // Economic constraint: If NPC wallet is too low for café/shopping, relax at Park or Home until payday
-  if (
-    (desiredActivity === 'VisitingCafe' || desiredActivity === 'Shopping') &&
-    citizen.walletVND < 25000
-  ) {
-    if (!isRaining && isBuildingOpenAtMinute('bld_park_plaza', state.clock.minuteOfDay)) {
-      desiredBuilding = 'bld_park_plaza';
-      desiredActivity = 'RelaxingInPark';
-      thought = 'Ví đang hơi mỏng, dạo Công Viên miễn phí chờ nhận lương ca tới.';
-    } else {
-      desiredBuilding = citizen.homeBuildingId;
-      desiredActivity = 'ReturningHome';
-      thought = 'Về nhà tiết kiệm chi tiêu chờ kỳ lương mới.';
-    }
-  }
-
-  // Occasional shopping visit to newly constructed operational shops or parks!
-  if (
-    (desiredActivity === 'Shopping' || desiredActivity === 'RelaxingInPark') &&
-    Math.floor(state.clock.minuteOfDay / 90) % 2 === 1
-  ) {
-    const dynMatch = Object.values(state.constructedBuildings).find(
-      (cb) =>
-        cb.status === 'operational' &&
-        ((desiredActivity === 'Shopping' && cb.category === 'Commercial') ||
-          (desiredActivity === 'RelaxingInPark' && cb.category === 'Recreation'))
-    );
-    if (dynMatch) {
-      desiredBuilding = dynMatch.buildingId;
-      thought = `Ghé thăm ${dynMatch.name} mới xây xem sao!`;
-    }
-  }
-
-  // Closed Building fallback
-  if (!isAnyBuildingOpenAtMinute(state, desiredBuilding, state.clock.minuteOfDay)) {
-    desiredBuilding = citizen.homeBuildingId;
-    desiredActivity = 'ReturningHome';
-    thought = 'Địa điểm đã đóng cửa, mình quay về nhà nghỉ ngơi.';
-  }
-
-  return { activity: desiredActivity, buildingId: desiredBuilding, thought };
-}
-
 function assignCitizenPathToBuilding(
   state: CitySimulationState,
   citizen: CitizenState,
@@ -1205,6 +1230,7 @@ export function stepCitySimulation(
   realDt: number,
   callbacks?: CityStepCallbacks
 ): void {
+  const perfStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const dt = Math.min(realDt, 0.1);
   if (state.clock.timeScale === 0) return;
 
@@ -1249,7 +1275,7 @@ export function stepCitySimulation(
   }
 
   // 2. WeatherSystem Update
-  const totalGameMinutes = (state.clock.day - 1) * 1440 + state.clock.minuteOfDay;
+  const totalGameMinutes = getTotalSimMinutes(state);
   if (totalGameMinutes >= state.weather.nextChangeMinute) {
     state.weather.current = state.weather.forecastNext;
     const roll = (state.clock.day * 37 + Math.floor(state.clock.minuteOfDay)) % 10;
@@ -1307,58 +1333,70 @@ export function stepCitySimulation(
       (state.weather.current === 'Sunny' ? 22 : 14)
   );
 
-  // 6. Update Citizens (Needs, Utility AI, Payday, Path Movement, Transactions)
+  // 6. Update Citizens (Two-Tier LOD, Needs, Hybrid Utility AI, Idempotent Payday, Path & Recovery)
   const pedestriansOnCrosswalk: { x: number; z: number }[] = [];
+  const isOpenCheck = (bId: string, min: number) => isAnyBuildingOpenAtMinute(state, bId, min);
+  const combinedNodes = getCombinedPedestrianNodes(state);
+  let activeNpcCount = 0;
+  let abstractNpcCount = 0;
 
   for (const citizen of Object.values(state.citizens)) {
-    // Needs decay smoothly
-    citizen.needs.hunger = Math.max(5, citizen.needs.hunger - gameMinutesDelta * 0.045);
-    citizen.needs.caffeine = Math.max(5, citizen.needs.caffeine - gameMinutesDelta * 0.055);
-    citizen.needs.energy = Math.max(10, citizen.needs.energy - gameMinutesDelta * 0.04);
-    citizen.needs.social = Math.max(10, citizen.needs.social - gameMinutesDelta * 0.03);
+    const elapsedSinceEval = totalGameMinutes - (citizen.lastEvalTotalMinutes ?? totalGameMinutes);
+    if (elapsedSinceEval > 8) {
+      simulateAbstractCitizenElapsed(state, citizen, elapsedSinceEval, isOpenCheck);
+    }
+
+    // 9-Need continuous decay
+    citizen.needs.hunger = Math.max(5, citizen.needs.hunger - gameMinutesDelta * NEED_RULES.hunger.decayPerSimMinute);
+    citizen.needs.caffeine = Math.max(5, citizen.needs.caffeine - gameMinutesDelta * NEED_RULES.caffeine.decayPerSimMinute);
+    citizen.needs.energy = Math.max(8, citizen.needs.energy - gameMinutesDelta * NEED_RULES.energy.decayPerSimMinute);
+    citizen.needs.social = Math.max(10, citizen.needs.social - gameMinutesDelta * NEED_RULES.social.decayPerSimMinute);
+    citizen.needs.hygiene = Math.max(10, citizen.needs.hygiene - gameMinutesDelta * NEED_RULES.hygiene.decayPerSimMinute);
+    citizen.needs.comfort = Math.max(10, citizen.needs.comfort - gameMinutesDelta * NEED_RULES.comfort.decayPerSimMinute);
+    citizen.needs.entertainment = Math.max(10, citizen.needs.entertainment - gameMinutesDelta * NEED_RULES.entertainment.decayPerSimMinute);
+    citizen.needs.financialSecurity = Math.max(
+      10,
+      Math.min(100, Math.round((citizen.walletVND / 600000) * 100))
+    );
     if (state.weather.current === 'Rainy' && citizen.isOutdoors) {
       citizen.needs.health = Math.max(20, citizen.needs.health - gameMinutesDelta * 0.025);
     } else {
       citizen.needs.health = Math.min(100, citizen.needs.health + gameMinutesDelta * 0.01);
     }
 
-    // Payday once per shift when working
-    if (
-      citizen.currentActivity === 'Working' &&
-      (citizen.lastPaydayDay !== state.clock.day || citizen.lastPaidShift !== state.clock.shift)
-    ) {
-      const employerDef = BUILDING_BY_ID[citizen.jobBuildingId];
-      const employerBizId = employerDef?.businessId;
-      const paid = recordCityTransaction(state, {
-        fromType: employerBizId && employerBizId !== 'biz_brew_dream' ? 'business' : 'civic',
-        fromId: employerBizId && employerBizId !== 'biz_brew_dream' ? employerBizId : 'city_treasury',
-        toType: 'citizen',
-        toId: citizen.npcId,
-        category: 'wage',
-        itemName: `Lương ${state.clock.shift}`,
-        quantity: 1,
-        amountVND: citizen.salaryPerShiftVND,
-      });
-      if (paid) {
-        citizen.lastPaydayDay = state.clock.day;
-        citizen.lastPaidShift = state.clock.shift;
+    // Idempotent Payday once per shift when working at job building
+    if (citizen.currentActivity === 'Working') {
+      processIdempotentPayroll(state, citizen, recordCityTransaction);
+    }
+
+    // Evaluate destination via Hybrid Utility AI + Hysteresis (skip switching mid-conversation unless emergency)
+    if (!citizen.activeInteractionId) {
+      const nextGoal = evaluateCitizenDecision(citizen, state, isOpenCheck);
+      if (nextGoal.buildingId !== citizen.targetBuildingId) {
+        releaseCitizenSlots(state, citizen.npcId);
+        citizen.currentActivity = nextGoal.activity;
+        citizen.fsmState = nextGoal.fsmState;
+        citizen.lastThought = nextGoal.thought;
+        assignCitizenPathToBuilding(state, citizen, nextGoal.buildingId);
       }
     }
 
-    // Evaluate destination goal via Utility AI + Schedule
-    const nextGoal = chooseUtilityDestination(citizen, state);
-    if (nextGoal.buildingId !== citizen.targetBuildingId) {
-      citizen.currentActivity = nextGoal.activity;
-      citizen.lastThought = nextGoal.thought;
-      assignCitizenPathToBuilding(state, citizen, nextGoal.buildingId);
-    }
+    const isMoving = citizen.waypointIndex < citizen.waypointIds.length && !citizen.activeInteractionId;
+    const isHighDetail =
+      citizen.isOutdoors ||
+      citizen.currentBuildingId === 'bld_brew_dream' ||
+      citizen.currentBuildingId === 'bld_park_plaza' ||
+      state.followedNpcId === citizen.npcId;
 
-    // Follow dynamic pedestrian waypoints (supports constructed roads & buildings)
-    const combinedNodes = getCombinedPedestrianNodes(state);
-    if (citizen.waypointIndex < citizen.waypointIds.length) {
+    if (isHighDetail) activeNpcCount += 1;
+    else abstractNpcCount += 1;
+
+    if (isMoving) {
       const wpId = citizen.waypointIds[citizen.waypointIndex];
       const wp = combinedNodes[wpId];
       if (!wp) {
+        citizen.fsmState = 'RecoveringFromNavFailure';
+        citizen.navRecoveryCount += 1;
         assignCitizenPathToBuilding(state, citizen, citizen.targetBuildingId);
       } else {
         const dx = wp.x - citizen.x;
@@ -1372,13 +1410,29 @@ export function stepCitySimulation(
           // Arrived at building threshold!
           if (citizen.waypointIndex >= citizen.waypointIds.length) {
             citizen.currentBuildingId = citizen.targetBuildingId;
-            const rt = state.buildings[citizen.targetBuildingId];
-            const slotIdx = rt ? rt.currentOccupantIds.length : 0;
-            citizen.reservedSlotKey = `${citizen.targetBuildingId}_slot_${slotIdx}`;
             citizen.stuckSeconds = 0;
             const dynRec = state.constructedBuildings[citizen.targetBuildingId];
             citizen.isOutdoors =
               citizen.targetBuildingId === 'bld_park_plaza' || dynRec?.category === 'Recreation';
+
+            // Reserve exclusive seat / interaction slot if supported
+            const regularProf = state.regularCustomers[citizen.npcId];
+            const slot = reserveInteractionSlot(
+              state,
+              citizen.targetBuildingId,
+              citizen.npcId,
+              40,
+              regularProf?.preferredSeatSlotId
+            );
+            if (slot) {
+              citizen.x = slot.x;
+              citizen.z = slot.z;
+              citizen.facingY = slot.facingY;
+              citizen.reservedSlotKey = slot.slotId;
+            } else {
+              citizen.reservedSlotKey = null;
+            }
+
             handleCitizenBuildingArrival(citizen, state, callbacks);
           }
         } else {
@@ -1401,6 +1455,8 @@ export function stepCitySimulation(
           } else {
             citizen.stuckSeconds = (citizen.stuckSeconds ?? 0) + dt;
             if (citizen.stuckSeconds > 3.5) {
+              citizen.fsmState = 'RecoveringFromNavFailure';
+              citizen.navRecoveryCount += 1;
               const safeNode = combinedNodes[findDynamicNearestRoadNode(state, citizen.x, citizen.z)];
               if (safeNode) {
                 citizen.x = safeNode.x;
@@ -1417,23 +1473,44 @@ export function stepCitySimulation(
         }
       }
     } else if (citizen.currentBuildingId) {
-      // Inside building: replenish needs gradually
       const rt = state.buildings[citizen.currentBuildingId];
       if (rt && !rt.currentOccupantIds.includes(citizen.npcId)) {
         rt.currentOccupantIds.push(citizen.npcId);
       }
-      if (citizen.currentActivity === 'AtHome' || citizen.currentActivity === 'ReturningHome') {
-        citizen.needs.energy = Math.min(100, citizen.needs.energy + gameMinutesDelta * 0.45);
+      if (
+        citizen.currentActivity === 'AtHome' ||
+        citizen.currentActivity === 'ReturningHome' ||
+        citizen.currentActivity === 'Sleeping'
+      ) {
+        const homeComfort = state.residences[citizen.homeBuildingId]?.comfortScore ?? 80;
+        const rate = citizen.currentActivity === 'Sleeping' ? 0.68 : 0.45;
+        citizen.needs.energy = Math.min(100, citizen.needs.energy + gameMinutesDelta * rate * (homeComfort / 80));
+        citizen.needs.hygiene = Math.min(100, citizen.needs.hygiene + gameMinutesDelta * 0.45);
+        citizen.needs.comfort = Math.min(100, citizen.needs.comfort + gameMinutesDelta * 0.35);
       } else if (citizen.currentActivity === 'RelaxingInPark') {
         citizen.needs.social = Math.min(100, citizen.needs.social + gameMinutesDelta * 0.4);
         citizen.needs.energy = Math.min(100, citizen.needs.energy + gameMinutesDelta * 0.2);
+        citizen.needs.entertainment = Math.min(100, citizen.needs.entertainment + gameMinutesDelta * 0.45);
       } else if (citizen.currentActivity === 'ClinicVisit') {
         citizen.needs.health = Math.min(100, citizen.needs.health + gameMinutesDelta * 1.2);
+      } else if (citizen.currentActivity === 'VisitingCafe') {
+        citizen.needs.comfort = Math.min(100, citizen.needs.comfort + gameMinutesDelta * 0.3);
       }
     }
 
+    citizen.currentDistrictId = getDistrictForPoint(citizen.x, citizen.z);
     citizen.umbrellaOpen = state.weather.current === 'Rainy' && citizen.isOutdoors;
+    const derived = deriveFsmAndAnimationState(citizen, isMoving);
+    if (citizen.fsmState !== 'RecoveringFromNavFailure') {
+      citizen.fsmState = derived.fsmState;
+    }
+    citizen.animationState = derived.animationState;
+    citizen.lastEvalTotalMinutes = totalGameMinutes;
   }
+
+  // 6b. Step 10-stage NPC-to-NPC Social Interactions & Groups
+  stepSocialInteractions(state);
+  stepNpcGroups(state);
 
   // 7. Update Pooled Vehicles along Road Lanes with Crosswalk & Traffic Separation
   for (const veh of state.vehicles) {
@@ -1450,7 +1527,6 @@ export function stepCitySimulation(
 
     let mustStop: VehicleEntity['stoppedReason'] = 'none';
 
-    // Stop before crosswalk if a pedestrian is inside the crosswalk zone ahead
     for (const cw of CROSSWALK_ZONES) {
       const lookX = veh.x + dirX * 4.2;
       const lookZ = veh.z + dirZ * 4.2;
@@ -1465,7 +1541,6 @@ export function stepCitySimulation(
       }
     }
 
-    // Keep safe following gap behind other vehicles ahead in same direction
     if (mustStop === 'none') {
       for (const other of state.vehicles) {
         if (other.vehicleId === veh.vehicleId) continue;
@@ -1498,6 +1573,16 @@ export function stepCitySimulation(
     veh.z = cur0[1] + (cur1[1] - cur0[1]) * veh.segmentProgress;
     veh.facingY = Math.atan2(cur1[0] - cur0[0], cur1[1] - cur0[1]);
   }
+
+  const perfEnd = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  state.npcLodMetrics = {
+    activeNpcCount,
+    abstractNpcCount,
+    activeInteractionsCount: Object.keys(state.activeInteractions).length,
+    activeReservationsCount: Object.keys(state.slotReservations).length,
+    activeGroupsCount: Object.keys(state.npcGroups).length,
+    lastStepMs: Number((perfEnd - perfStart).toFixed(2)),
+  };
 }
 
 function handleCitizenBuildingArrival(
@@ -1514,12 +1599,16 @@ function handleCitizenBuildingArrival(
   if (bId === 'bld_brew_dream') {
     citizen.needs.caffeine = Math.min(100, citizen.needs.caffeine + 35);
     citizen.needs.social = Math.min(100, citizen.needs.social + 15);
+    citizen.needs.comfort = Math.min(100, citizen.needs.comfort + 14);
+    const totalNow = getTotalSimMinutes(state);
+    const prevCafe = citizen.lastCafeOrderMinute < 0 ? -999 : citizen.lastCafeOrderMinute;
     if (
-      state.clock.minuteOfDay - citizen.lastCafeOrderMinute >= 90 &&
+      totalNow - prevCafe >= 90 &&
       state.cityTicketsDispatchedToday < 22
     ) {
-      citizen.lastCafeOrderMinute = state.clock.minuteOfDay;
+      citizen.lastCafeOrderMinute = Math.floor(totalNow);
       state.cityTicketsDispatchedToday += 1;
+      recordBrewDreamVisit(state, citizen.npcId, citizen.preferences[0] ?? 'Cà phê sữa đá Sài Gòn', 0);
       callbacks?.onBrewOrderArrived?.(citizen);
     }
     return;
@@ -1543,8 +1632,20 @@ function handleCitizenBuildingArrival(
         available.stock = Math.max(0, available.stock - 1);
         citizen.needs.hunger = Math.min(100, citizen.needs.hunger + 28);
         citizen.needs.social = Math.min(100, citizen.needs.social + 10);
+        citizen.needs.entertainment = Math.min(100, citizen.needs.entertainment + 10);
+        addCitizenMemory(
+          citizen,
+          state,
+          'shopping',
+          `Mua ${available.name} tại ${biz.name} (${available.retailPriceVND.toLocaleString('vi-VN')} đ).`,
+          'positive',
+          biz.businessId
+        );
       }
+    } else {
+      citizen.lastThought = `${biz.name} hết món phù hợp hoặc ví chưa đủ tiền.`;
     }
+
     // Inter-business supply: Bakery auto-bakes when stock drops using Grocery stock
     if (biz.businessId === 'biz_bakery') {
       const croissant = biz.products.find((p) => p.itemId === 'bk_croissant');
@@ -1722,6 +1823,59 @@ export function migrateSavePayload(raw: unknown): FullGameSaveEnvelope | null {
   const base = createInitialCityState(obj.shopSnapshot?.cashVND ?? 12450000);
   const incoming = obj.cityState as Partial<CitySimulationState>;
 
+  // Hydrate all citizens cleanly across v1/v2/v3 -> v4 schema
+  const mergedCitizens: Record<string, CitizenState> = {};
+  const rawCitizens = { ...base.citizens, ...(incoming.citizens ?? {}) };
+  for (const [npcId, rawCit] of Object.entries(rawCitizens)) {
+    const def = base.citizens[npcId];
+    const occupationKey: OccupationArchetypeId =
+      rawCit.occupationKey ?? def?.occupationKey ?? 'OfficeWorker';
+    const ageCategory: AgeCategory = rawCit.ageCategory ?? def?.ageCategory ?? 'Adult';
+    const split = splitVietnameseName(rawCit.name ?? def?.name ?? 'Cư dân');
+    const archDef = CITIZEN_ARCHETYPES[occupationKey];
+
+    mergedCitizens[npcId] = {
+      ...(def ?? {}),
+      ...rawCit,
+      npcId,
+      occupationKey,
+      firstName: rawCit.firstName ?? def?.firstName ?? split.firstName,
+      lastName: rawCit.lastName ?? def?.lastName ?? split.lastName,
+      ageCategory,
+      characterProfile: rawCit.characterProfile ?? def?.characterProfile ?? archDef.label,
+      personality: { ...(def?.personality ?? archDef.defaultPersonality), ...(rawCit.personality ?? {}) },
+      needs: {
+        ...createInitialCitizenNeeds(occupationKey, rawCit.walletVND ?? 300000),
+        ...(rawCit.needs ?? {}),
+      },
+      fsmState: rawCit.fsmState ?? 'Idle',
+      animationState: rawCit.animationState ?? 'idle',
+      currentDistrictId:
+        rawCit.currentDistrictId ?? getDistrictForPoint(rawCit.x ?? 0, rawCit.z ?? 6),
+      paidShiftKeys: Array.isArray(rawCit.paidShiftKeys)
+        ? rawCit.paidShiftKeys
+        : rawCit.lastPaidShift
+        ? [`D${rawCit.lastPaydayDay ?? 1}_${rawCit.lastPaidShift}`]
+        : [],
+      decisionCooldownUntilMinute: rawCit.decisionCooldownUntilMinute ?? -999,
+      lastDecisionScore: rawCit.lastDecisionScore ?? 50,
+      activeInterruption: rawCit.activeInterruption ?? null,
+      activeInteractionId: rawCit.activeInteractionId ?? null,
+      interactionPartnerId: rawCit.interactionPartnerId ?? null,
+      groupId: rawCit.groupId ?? null,
+      importantMemories: Array.isArray(rawCit.importantMemories)
+        ? rawCit.importantMemories
+        : def?.importantMemories ?? [],
+      visualProfile:
+        rawCit.visualProfile ??
+        buildCitizenVisualProfile(npcId, rawCit.archetypeId ?? 'npc_chi_hanh', ageCategory, occupationKey),
+      navRecoveryCount: rawCit.navRecoveryCount ?? 0,
+      lastEvalTotalMinutes:
+        rawCit.lastEvalTotalMinutes ??
+        ((incoming.clock?.day ?? 1) - 1) * 1440 + (incoming.clock?.minuteOfDay ?? 465),
+    };
+  }
+
   const mergedCity: CitySimulationState = {
     ...base,
     ...incoming,
@@ -1730,7 +1884,7 @@ export function migrateSavePayload(raw: unknown): FullGameSaveEnvelope | null {
     weather: { ...base.weather, ...(incoming.weather ?? {}) },
     services: { ...base.services, ...(incoming.services ?? {}) },
     buildings: { ...base.buildings, ...(incoming.buildings ?? {}) },
-    citizens: { ...base.citizens, ...(incoming.citizens ?? {}) },
+    citizens: mergedCitizens,
     businesses: { ...base.businesses, ...(incoming.businesses ?? {}) },
     vehicles: Array.isArray(incoming.vehicles) && incoming.vehicles.length > 0 ? incoming.vehicles : base.vehicles,
     transactions: Array.isArray(incoming.transactions) ? incoming.transactions : base.transactions,
@@ -1748,9 +1902,23 @@ export function migrateSavePayload(raw: unknown): FullGameSaveEnvelope | null {
     placedDecorations: { ...(incoming.placedDecorations ?? {}) },
     buildingLevels: { ...base.buildingLevels, ...(incoming.buildingLevels ?? {}) },
     nextConstructionSeq: incoming.nextConstructionSeq ?? 1,
+    residences: { ...base.residences, ...(incoming.residences ?? {}) },
+    jobs: { ...base.jobs, ...(incoming.jobs ?? {}) },
+    relationshipRecords: { ...base.relationshipRecords, ...(incoming.relationshipRecords ?? {}) },
+    slotReservations: { ...(incoming.slotReservations ?? {}) },
+    activeInteractions: { ...(incoming.activeInteractions ?? {}) },
+    npcGroups: { ...(incoming.npcGroups ?? {}) },
+    regularCustomers: { ...base.regularCustomers, ...(incoming.regularCustomers ?? {}) },
+    npcLodMetrics: incoming.npcLodMetrics ?? base.npcLodMetrics,
+    followedNpcId: incoming.followedNpcId ?? null,
+    pendingFocusBuildingId: null,
+    pendingFocusNpcId: null,
   };
 
   recomputePlotRoadAccess(mergedCity);
+  reconcileResidences(mergedCity);
+  reconcileJobs(mergedCity);
+  seedAllInitialRelationships(mergedCity);
 
   return {
     schemaVersion: CITY_SAVE_VERSION,

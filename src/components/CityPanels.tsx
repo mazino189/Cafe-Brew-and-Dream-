@@ -20,6 +20,8 @@ interface CityPanelsProps {
   onInviteCitizenToCafe: (npcId: string) => void;
   onOpenBrewPos: () => void;
   onOpen3DCity: () => void;
+  onFollowNpcIn3D?: (npcId: string) => void;
+  onFocusBuildingIn3D?: (buildingId: string) => void;
   onSaveNow: () => void;
   onLoadSave: () => void;
   onResetCity: () => void;
@@ -46,6 +48,8 @@ export const CityPanels: React.FC<CityPanelsProps> = ({
   onInviteCitizenToCafe,
   onOpenBrewPos,
   onOpen3DCity,
+  onFollowNpcIn3D,
+  onFocusBuildingIn3D,
   onSaveNow,
   onLoadSave,
   onResetCity,
@@ -639,106 +643,376 @@ export const CityPanels: React.FC<CityPanelsProps> = ({
       )}
 
       {/* ================= VIEW 3: CITIZENS & SCHEDULES ================= */}
-      {subView === 'citizens' && selectedCitizen && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-5 bg-surface-container-lowest rounded-2xl p-4 border border-outline-variant/40 flex flex-col gap-2 max-h-[520px] overflow-y-auto">
-            <h3 className="font-quicksand text-base font-bold text-primary mb-1">
-              Danh Sách Cư Dân Thành Phố ({citizensList.length})
-            </h3>
-            {citizensList.map((c) => (
-              <button
-                key={c.npcId}
-                onClick={() => setSelectedCitizenId(c.npcId)}
-                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                  selectedCitizen.npcId === c.npcId
-                    ? 'border-primary bg-primary/8'
-                    : 'border-outline-variant/40 bg-surface hover:bg-surface-container'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-sm text-primary">{c.name}</span>
-                  <span className="text-xs font-bold text-secondary tabular-nums">{fmtVND(c.walletVND)}</span>
-                </div>
-                <div className="text-[11px] text-on-surface-variant flex items-center gap-1.5 mt-0.5">
-                  <span>{c.roleLabel}</span>
-                  <span>·</span>
-                  <span>{c.currentActivity}</span>
-                  <span>·</span>
-                  <span>{BUILDING_BY_ID[c.targetBuildingId]?.name}</span>
-                </div>
-              </button>
-            ))}
-          </div>
+      {subView === 'citizens' && selectedCitizen && (() => {
+        const resolveBuildingName = (bId: string) =>
+          BUILDING_BY_ID[bId]?.name ?? cityState.constructedBuildings?.[bId]?.name ?? bId;
+        const residenceInfo = cityState.residences?.[selectedCitizen.homeBuildingId];
+        const jobInfo = cityState.jobs?.[`job_${selectedCitizen.npcId}`];
+        const regularProfile = cityState.regularCustomers?.[selectedCitizen.npcId];
+        const groupInfo = selectedCitizen.groupId ? cityState.npcGroups?.[selectedCitizen.groupId] : undefined;
+        const citizenRelations = Object.values(cityState.relationshipRecords ?? {})
+          .filter((r) => r.aId === selectedCitizen.npcId || r.bId === selectedCitizen.npcId)
+          .sort((a, b) => b.affinity - a.affinity);
+        const totalBeds = Object.values(cityState.residences ?? {}).reduce((s, r) => s + r.capacity, 0);
+        const usedBeds = Object.values(cityState.residences ?? {}).reduce((s, r) => s + r.residentIds.length, 0);
+        const lod = cityState.npcLodMetrics;
+        const avgSat =
+          regularProfile && regularProfile.satisfactionHistory.length > 0
+            ? Math.round(
+                regularProfile.satisfactionHistory.reduce((a, b) => a + b, 0) /
+                  regularProfile.satisfactionHistory.length
+              )
+            : null;
 
-          <div className="lg:col-span-7 bg-surface-container-lowest rounded-2xl p-5 border border-outline-variant/40 flex flex-col gap-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="font-quicksand text-xl font-bold text-primary">{selectedCitizen.name}</h3>
-                <p className="text-xs text-on-surface-variant">
-                  {selectedCitizen.roleLabel} · Nhà: {BUILDING_BY_ID[selectedCitizen.homeBuildingId]?.name} · Nơi
-                  làm: {BUILDING_BY_ID[selectedCitizen.jobBuildingId]?.name}
-                </p>
+        return (
+          <div className="flex flex-col gap-4">
+            {/* Simulation LOD & Housing Overview Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs tabular-nums">
+              <div className="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/40">
+                <div className="text-[11px] text-on-surface-variant">Cư dân Active / LOD</div>
+                <div className="text-sm font-bold text-primary">
+                  {lod?.activeNpcCount ?? citizensList.length} trực tiếp · {lod?.abstractNpcCount ?? 0} nền
+                </div>
               </div>
-              <button
-                onClick={() => onInviteCitizenToCafe(selectedCitizen.npcId)}
-                className="px-3.5 py-2 rounded-xl bg-secondary text-white text-xs font-bold cursor-pointer"
-              >
-                Mời ghé Brew &amp; Dream gọi món
-              </button>
-            </div>
-
-            <div className="p-3 rounded-xl bg-surface-container text-xs italic text-on-surface">
-              “{selectedCitizen.lastThought}”
-            </div>
-
-            {/* Needs & Wallet */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs tabular-nums">
-              {[
-                { label: 'Ví tiền cá nhân', valText: fmtVND(selectedCitizen.walletVND), pct: 100 },
-                { label: 'Năng lượng', valText: `${Math.round(selectedCitizen.needs.energy)}%`, pct: selectedCitizen.needs.energy },
-                { label: 'No bụng', valText: `${Math.round(selectedCitizen.needs.hunger)}%`, pct: selectedCitizen.needs.hunger },
-                { label: 'Nhu cầu Caffeine', valText: `${Math.round(selectedCitizen.needs.caffeine)}%`, pct: selectedCitizen.needs.caffeine },
-                { label: 'Giao tiếp xã hội', valText: `${Math.round(selectedCitizen.needs.social)}%`, pct: selectedCitizen.needs.social },
-                { label: 'Sức khỏe', valText: `${Math.round(selectedCitizen.needs.health)}%`, pct: selectedCitizen.needs.health },
-              ].map((stat) => (
-                <div key={stat.label} className="p-2.5 rounded-xl bg-surface border border-outline-variant/40">
-                  <div className="flex justify-between text-[11px] text-on-surface-variant">
-                    <span>{stat.label}</span>
-                    <strong className="text-primary">{stat.valText}</strong>
-                  </div>
-                  <div className="mt-1.5 h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
-                    <div
-                      className="h-full bg-primary"
-                      style={{ width: `${Math.min(100, Math.max(4, stat.pct))}%` }}
-                    />
-                  </div>
+              <div className="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/40">
+                <div className="text-[11px] text-on-surface-variant">Nhà ở &amp; Chỗ ngủ</div>
+                <div className="text-sm font-bold text-primary">
+                  {usedBeds}/{totalBeds} giường sử dụng
                 </div>
-              ))}
-            </div>
-
-            {/* Daily Schedule */}
-            <div>
-              <h4 className="font-bold text-xs text-primary mb-2">Lịch Trình Hàng Ngày</h4>
-              <div className="flex flex-col gap-1.5">
-                {selectedCitizen.schedule.map((blk, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center justify-between px-3 py-2 rounded-lg bg-surface border border-outline-variant/30 text-xs tabular-nums"
-                  >
-                    <span className="font-bold text-primary">
-                      {Math.floor(blk.startHour)}:00 – {Math.floor(blk.endHour)}:00
-                    </span>
-                    <span className="text-on-surface">{blk.label}</span>
-                    <span className="text-on-surface-variant">
-                      {BUILDING_BY_ID[blk.targetBuildingId]?.name}
-                    </span>
-                  </div>
-                ))}
+              </div>
+              <div className="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/40">
+                <div className="text-[11px] text-on-surface-variant">Tương tác xã hội</div>
+                <div className="text-sm font-bold text-secondary">
+                  {lod?.activeInteractionsCount ?? 0} cặp đang trò chuyện
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/40">
+                <div className="text-[11px] text-on-surface-variant">Đặt chỗ / Ghế ngồi</div>
+                <div className="text-sm font-bold text-primary">
+                  {lod?.activeReservationsCount ?? 0} slot giữ chỗ
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/40">
+                <div className="text-[11px] text-on-surface-variant">Nhóm hoạt động</div>
+                <div className="text-sm font-bold text-primary">
+                  {lod?.activeGroupsCount ?? 0} nhóm di chuyển
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/40">
+                <div className="text-[11px] text-on-surface-variant">Chi phí bước AI</div>
+                <div className="text-sm font-bold text-primary">
+                  {(lod?.lastStepMs ?? 0).toFixed(2)} ms
+                </div>
               </div>
             </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Left list */}
+              <div className="lg:col-span-4 bg-surface-container-lowest rounded-2xl p-4 border border-outline-variant/40 flex flex-col gap-2 max-h-[760px] overflow-y-auto">
+                <h3 className="font-quicksand text-base font-bold text-primary mb-1">
+                  Danh Sách Cư Dân Thành Phố ({citizensList.length})
+                </h3>
+                {citizensList.map((c) => {
+                  const reg = cityState.regularCustomers?.[c.npcId];
+                  return (
+                    <button
+                      key={c.npcId}
+                      onClick={() => setSelectedCitizenId(c.npcId)}
+                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                        selectedCitizen.npcId === c.npcId
+                          ? 'border-primary bg-primary/8'
+                          : 'border-outline-variant/40 bg-surface hover:bg-surface-container'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm text-primary truncate">{c.name}</span>
+                        <span className="text-xs font-bold text-secondary tabular-nums shrink-0">
+                          {fmtVND(c.walletVND)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-on-surface-variant flex flex-wrap items-center gap-1 mt-0.5">
+                        <span>{c.roleLabel}</span>
+                        <span>·</span>
+                        <span className="font-semibold text-primary">{c.fsmState}</span>
+                        <span>·</span>
+                        <span>{resolveBuildingName(c.targetBuildingId)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-on-surface-variant mt-1">
+                        <span>
+                          {c.ageCategory} · {c.occupationKey}
+                        </span>
+                        {reg && reg.visitCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-secondary/15 text-secondary font-bold">
+                            {reg.loyaltyTier} ({reg.visitCount} lượt)
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Right inspector */}
+              <div className="lg:col-span-8 bg-surface-container-lowest rounded-2xl p-5 border border-outline-variant/40 flex flex-col gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-quicksand text-xl font-bold text-primary">
+                        {selectedCitizen.name}
+                      </h3>
+                      <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[11px] font-bold">
+                        {selectedCitizen.ageCategory} · {selectedCitizen.occupationKey}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-secondary/15 text-secondary text-[11px] font-bold">
+                        FSM: {selectedCitizen.fsmState} · Anim: {selectedCitizen.animationState}
+                      </span>
+                    </div>
+                    <p className="text-xs text-on-surface-variant mt-1">
+                      ID: {selectedCitizen.npcId} · Quận hiện tại: {selectedCitizen.currentDistrictId}
+                    </p>
+                    <p className="text-xs text-on-surface-variant mt-0.5">
+                      Nhà: <strong>{resolveBuildingName(selectedCitizen.homeBuildingId)}</strong>
+                      {residenceInfo ? ` (${residenceInfo.residentIds.length}/${residenceInfo.capacity} chỗ)` : ''} · Nơi làm:{' '}
+                      <strong>{resolveBuildingName(selectedCitizen.jobBuildingId)}</strong>
+                      {jobInfo ? ` (${jobInfo.workStartHour}:00–${jobInfo.workEndHour}:00 · ${jobInfo.employmentState})` : ''}
+                    </p>
+                    <p className="text-xs text-on-surface mt-1">{selectedCitizen.characterProfile}</p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {onFollowNpcIn3D && (
+                      <button
+                        onClick={() => onFollowNpcIn3D(selectedCitizen.npcId)}
+                        className="px-3 py-1.5 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
+                      >
+                        Theo dõi trong 3D
+                      </button>
+                    )}
+                    {onFocusBuildingIn3D && (
+                      <button
+                        onClick={() => onFocusBuildingIn3D(selectedCitizen.homeBuildingId)}
+                        className="px-3 py-1.5 rounded-xl bg-surface-container border border-outline-variant/60 text-primary text-xs font-bold cursor-pointer"
+                      >
+                        Xem Nhà 3D
+                      </button>
+                    )}
+                    {onFocusBuildingIn3D && (
+                      <button
+                        onClick={() => onFocusBuildingIn3D(selectedCitizen.jobBuildingId)}
+                        className="px-3 py-1.5 rounded-xl bg-surface-container border border-outline-variant/60 text-primary text-xs font-bold cursor-pointer"
+                      >
+                        Xem Nơi làm 3D
+                      </button>
+                    )}
+                    <button
+                      onClick={() => onInviteCitizenToCafe(selectedCitizen.npcId)}
+                      className="px-3 py-1.5 rounded-xl bg-secondary text-white text-xs font-bold cursor-pointer"
+                    >
+                      Mời ghé Brew &amp; Dream
+                    </button>
+                  </div>
+                </div>
+
+                {/* Thought & Interruption */}
+                <div className="p-3 rounded-xl bg-surface-container text-xs text-on-surface flex flex-col gap-1">
+                  <div className="italic">“{selectedCitizen.lastThought}”</div>
+                  <div className="flex flex-wrap gap-2 text-[11px] text-on-surface-variant">
+                    <span>Hoạt động: {selectedCitizen.currentActivity}</span>
+                    {selectedCitizen.activeInterruption && (
+                      <span className="text-secondary font-semibold">
+                        · Gián đoạn lịch: {selectedCitizen.activeInterruption.reason}
+                      </span>
+                    )}
+                    {selectedCitizen.reservedSlotKey && (
+                      <span>· Giữ chỗ: {selectedCitizen.reservedSlotKey}</span>
+                    )}
+                    {selectedCitizen.umbrellaOpen && <span>· Đang che ô dưới mưa</span>}
+                  </div>
+                </div>
+
+                {/* Wallet & 9 Needs */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs tabular-nums">
+                  {[
+                    { label: 'Ví cá nhân', valText: fmtVND(selectedCitizen.walletVND), pct: 100, low: false },
+                    { label: 'No bụng (Hunger)', valText: `${Math.round(selectedCitizen.needs.hunger)}%`, pct: selectedCitizen.needs.hunger, low: selectedCitizen.needs.hunger < 30 },
+                    { label: 'Năng lượng (Energy)', valText: `${Math.round(selectedCitizen.needs.energy)}%`, pct: selectedCitizen.needs.energy, low: selectedCitizen.needs.energy < 28 },
+                    { label: 'Xã hội (Social)', valText: `${Math.round(selectedCitizen.needs.social)}%`, pct: selectedCitizen.needs.social, low: selectedCitizen.needs.social < 35 },
+                    { label: 'Vệ sinh (Hygiene)', valText: `${Math.round(selectedCitizen.needs.hygiene)}%`, pct: selectedCitizen.needs.hygiene, low: selectedCitizen.needs.hygiene < 30 },
+                    { label: 'Thoải mái (Comfort)', valText: `${Math.round(selectedCitizen.needs.comfort)}%`, pct: selectedCitizen.needs.comfort, low: selectedCitizen.needs.comfort < 35 },
+                    { label: 'Giải trí (Fun)', valText: `${Math.round(selectedCitizen.needs.entertainment)}%`, pct: selectedCitizen.needs.entertainment, low: selectedCitizen.needs.entertainment < 30 },
+                    { label: 'Caffeine', valText: `${Math.round(selectedCitizen.needs.caffeine)}%`, pct: selectedCitizen.needs.caffeine, low: selectedCitizen.needs.caffeine < 35 },
+                    { label: 'Sức khỏe (Health)', valText: `${Math.round(selectedCitizen.needs.health)}%`, pct: selectedCitizen.needs.health, low: selectedCitizen.needs.health < 45 },
+                    { label: 'An toàn tài chính', valText: `${Math.round(selectedCitizen.needs.financialSecurity)}%`, pct: selectedCitizen.needs.financialSecurity, low: selectedCitizen.needs.financialSecurity < 30 },
+                  ].map((stat) => (
+                    <div key={stat.label} className="p-2.5 rounded-xl bg-surface border border-outline-variant/40">
+                      <div className="flex justify-between gap-1 text-[10px] text-on-surface-variant">
+                        <span className="truncate">{stat.label}</span>
+                        <strong className={stat.low ? 'text-error' : 'text-primary'}>{stat.valText}</strong>
+                      </div>
+                      <div className="mt-1.5 h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+                        <div
+                          className={`h-full ${stat.low ? 'bg-error' : 'bg-primary'}`}
+                          style={{ width: `${Math.min(100, Math.max(4, stat.pct))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Personality & Preferences */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="p-3 rounded-xl bg-surface border border-outline-variant/40">
+                    <h4 className="font-bold text-xs text-primary mb-2">Tính Cách &amp; Sở Thích</h4>
+                    <div className="grid grid-cols-3 gap-1.5 text-[11px] tabular-nums mb-2">
+                      <div>Hòa đồng: <strong>{Math.round(selectedCitizen.personality.sociability * 100)}%</strong></div>
+                      <div>Chăm chỉ: <strong>{Math.round(selectedCitizen.personality.diligence * 100)}%</strong></div>
+                      <div>Tiết kiệm: <strong>{Math.round(selectedCitizen.personality.frugality * 100)}%</strong></div>
+                      <div>Khám phá: <strong>{Math.round(selectedCitizen.personality.curiosity * 100)}%</strong></div>
+                      <div>Đúng giờ: <strong>{Math.round(selectedCitizen.personality.punctuality * 100)}%</strong></div>
+                      <div>Mê cà phê: <strong>{Math.round(selectedCitizen.personality.coffeeAffinity * 100)}%</strong></div>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {selectedCitizen.preferences.map((pref) => (
+                        <span
+                          key={pref}
+                          className="px-2 py-0.5 rounded-md bg-surface-container text-[10px] font-semibold text-on-surface"
+                        >
+                          {pref}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Brew & Dream Regular Customer Loyalty */}
+                  <div className="p-3 rounded-xl bg-surface border border-outline-variant/40">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <h4 className="font-bold text-xs text-primary">Hồ Sơ Khách Quen Brew &amp; Dream</h4>
+                      <span className="px-2 py-0.5 rounded bg-secondary/15 text-secondary text-[10px] font-bold">
+                        {regularProfile?.loyaltyTier ?? 'Visitor'}
+                      </span>
+                    </div>
+                    {regularProfile ? (
+                      <div className="text-[11px] text-on-surface-variant flex flex-col gap-1 tabular-nums">
+                        <div>
+                          Số lần ghé: <strong className="text-primary">{regularProfile.visitCount}</strong> · Tổng chi:{' '}
+                          <strong className="text-secondary">{fmtVND(regularProfile.spendingHistoryVND)}</strong>
+                        </div>
+                        <div>
+                          Hài lòng TB: <strong>{avgSat !== null ? `${avgSat}/100` : 'Chưa đánh giá'}</strong> · Ghế ưa thích:{' '}
+                          <strong>{regularProfile.preferredSeatSlotId ?? 'Linh hoạt'}</strong>
+                        </div>
+                        <div className="truncate">
+                          Món hay gọi:{' '}
+                          <strong className="text-on-surface">
+                            {regularProfile.favoriteProducts.length > 0
+                              ? regularProfile.favoriteProducts.join(', ')
+                              : 'Chưa có lịch sử'}
+                          </strong>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-on-surface-variant">
+                        Cư dân chưa từng ghé Brew &amp; Dream. Hãy mời ghé quán để bắt đầu tích lũy độ thân thiết!
+                      </div>
+                    )}
+                    {groupInfo && (
+                      <div className="mt-2 pt-2 border-t border-outline-variant/30 text-[11px] text-primary">
+                        Nhóm hiện tại: <strong>{groupInfo.name}</strong> ({groupInfo.groupState} · tới{' '}
+                        {resolveBuildingName(groupInfo.sharedDestinationBuildingId)})
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Relationships & Important Memories */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <h4 className="font-bold text-xs text-primary mb-2">
+                      Mối Quan Hệ Xã Hội ({citizenRelations.length})
+                    </h4>
+                    <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto">
+                      {citizenRelations.slice(0, 6).map((rel) => {
+                        const partnerId = rel.aId === selectedCitizen.npcId ? rel.bId : rel.aId;
+                        const partner = cityState.citizens[partnerId];
+                        return (
+                          <div
+                            key={rel.pairKey}
+                            className="p-2 rounded-lg bg-surface border border-outline-variant/30 text-[11px] flex flex-col gap-0.5"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-primary">{partner?.name ?? partnerId}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[10px] font-semibold">
+                                {rel.type}
+                              </span>
+                            </div>
+                            <div className="text-on-surface-variant tabular-nums">
+                              Thiện cảm: <strong>{Math.round(rel.affinity)}</strong> · Quen thuộc:{' '}
+                              <strong>{Math.round(rel.familiarity)}</strong> · Gặp: {rel.interactionCount} lần
+                            </div>
+                            {rel.history[0] && (
+                              <div className="text-[10px] italic text-on-surface-variant truncate">
+                                {rel.history[0]}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {citizenRelations.length === 0 && (
+                        <div className="text-[11px] text-on-surface-variant">Chưa có mối quan hệ ghi nhận.</div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="font-bold text-xs text-primary mb-2">
+                      Ký Ức Đáng Nhớ ({selectedCitizen.importantMemories.length})
+                    </h4>
+                    <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto">
+                      {selectedCitizen.importantMemories.slice(0, 6).map((mem) => (
+                        <div
+                          key={mem.id}
+                          className="p-2 rounded-lg bg-surface border border-outline-variant/30 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between text-[10px] text-on-surface-variant tabular-nums">
+                            <span>Ngày {mem.day} · {Math.floor(mem.minuteOfDay / 60).toString().padStart(2, '0')}:{(mem.minuteOfDay % 60).toString().padStart(2, '0')}</span>
+                            <span className="uppercase font-bold text-primary">{mem.category}</span>
+                          </div>
+                          <div className="text-on-surface mt-0.5">{mem.summary}</div>
+                        </div>
+                      ))}
+                      {selectedCitizen.importantMemories.length === 0 && (
+                        <div className="text-[11px] text-on-surface-variant">Chưa có ký ức mới hôm nay.</div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Daily Schedule */}
+                <div>
+                  <h4 className="font-bold text-xs text-primary mb-2">Lịch Trình Hàng Ngày (24h)</h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {selectedCitizen.schedule.map((blk, i) => (
+                      <div
+                        key={i}
+                        className="flex items-center justify-between px-3 py-2 rounded-lg bg-surface border border-outline-variant/30 text-xs tabular-nums"
+                      >
+                        <span className="font-bold text-primary shrink-0">
+                          {Math.floor(blk.startHour).toString().padStart(2, '0')}:00–
+                          {Math.floor(blk.endHour).toString().padStart(2, '0')}:00
+                        </span>
+                        <span className="text-on-surface truncate mx-2">{blk.label}</span>
+                        <span className="text-on-surface-variant truncate">
+                          {resolveBuildingName(blk.targetBuildingId)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ================= VIEW 4: INTERCONNECTED BUSINESSES & SUPPLY CHAIN ================= */}
       {subView === 'businesses' && (

@@ -163,7 +163,65 @@ export type CitizenActivity =
   | 'RelaxingInPark'
   | 'ClinicVisit'
   | 'EventGathering'
-  | 'ReturningHome';
+  | 'ReturningHome'
+  | 'Socializing'
+  | 'Sleeping';
+
+export type CitizenFSMState =
+  | 'Idle'
+  | 'Walking'
+  | 'Commuting'
+  | 'Working'
+  | 'Shopping'
+  | 'Eating'
+  | 'Drinking'
+  | 'Sitting'
+  | 'Talking'
+  | 'Playing'
+  | 'Relaxing'
+  | 'Sleeping'
+  | 'ReturningHome'
+  | 'Waiting'
+  | 'RecoveringFromNavFailure';
+
+export type NPCAnimationState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'turn'
+  | 'sit'
+  | 'stand'
+  | 'talk'
+  | 'eat'
+  | 'drink'
+  | 'work'
+  | 'shop'
+  | 'sleep'
+  | 'carry'
+  | 'gesture';
+
+export type AgeCategory = 'YoungAdult' | 'Adult' | 'Senior';
+
+export type OccupationArchetypeId =
+  | 'Student'
+  | 'OfficeWorker'
+  | 'ShopOwner'
+  | 'Barista'
+  | 'Baker'
+  | 'Teacher'
+  | 'Doctor'
+  | 'RetiredCitizen'
+  | 'DeliveryWorker'
+  | 'UnemployedCitizen';
+
+export interface CitizenPersonality {
+  sociability: number; // 0..1
+  diligence: number; // 0..1
+  frugality: number; // 0..1
+  curiosity: number; // 0..1
+  punctuality: number; // 0..1
+  coffeeAffinity: number; // 0..1
+}
 
 export interface CitizenScheduleBlock {
   startHour: number;
@@ -179,11 +237,89 @@ export interface CitizenNeeds {
   caffeine: number; // 0..100 (100 = energized)
   social: number; // 0..100
   health: number; // 0..100
+  hygiene: number; // 0..100
+  comfort: number; // 0..100
+  entertainment: number; // 0..100
+  financialSecurity: number; // 0..100
+}
+
+export type NeedKey = keyof CitizenNeeds;
+
+export interface NeedRuleConfig {
+  key: NeedKey;
+  label: string;
+  max: number;
+  decayPerSimMinute: number;
+  recoveryPerSimMinute: number;
+  criticalThreshold: number;
+  priorityWeight: number;
+  satisfyingStates: CitizenFSMState[];
+}
+
+export interface CitizenMemoryEntry {
+  id: string;
+  day: number;
+  minuteOfDay: number;
+  category: 'social' | 'work' | 'cafe' | 'shopping' | 'event' | 'housing';
+  summary: string;
+  sentiment: 'positive' | 'neutral' | 'negative';
+  relatedEntityId?: string;
+}
+
+export interface CitizenVisualProfile {
+  baseSpecId: string;
+  skinHex: number;
+  hairHex: number;
+  topHex: number;
+  topAccentHex: number;
+  bottomHex: number;
+  heightScale: number;
+  hairStyle: 'bun' | 'fringe' | 'flatcap' | 'chignon' | 'slick' | 'bob' | 'short' | 'couple';
+  outfitStyle: 'blazer' | 'hoodie' | 'linen' | 'aobaba' | 'apron' | 'cardigan' | 'driver' | 'couple';
+  hasGlasses?: boolean;
+  hasBackpack?: boolean;
+  hasHeadphones?: boolean;
+  heldProp?: 'none' | 'cup' | 'bag' | 'bread' | 'tool';
+}
+
+export interface CitizenArchetypeDef {
+  archetypeKey: OccupationArchetypeId;
+  label: string;
+  ageCategory: AgeCategory;
+  incomeRangeVND: [number, number];
+  workHours: [number, number];
+  preferredActivities: CitizenActivity[];
+  socialTendency: number;
+  defaultPersonality: CitizenPersonality;
+  baselineNeeds: Partial<CitizenNeeds>;
+  defaultPreferences: string[];
+  visualBaseSpecId: string;
+}
+
+export interface ScheduleInterruption {
+  kind:
+    | 'coffee_stop'
+    | 'friend_meetup'
+    | 'shopping'
+    | 'rain_shelter'
+    | 'city_event'
+    | 'player_invite'
+    | 'nav_recovery';
+  targetBuildingId: string;
+  activity: CitizenActivity;
+  fsmState: CitizenFSMState;
+  expiresAtTotalMinutes: number;
+  reason: string;
 }
 
 export interface CitizenState {
   npcId: string;
   archetypeId: string;
+  occupationKey: OccupationArchetypeId;
+  firstName: string;
+  lastName: string;
+  ageCategory: AgeCategory;
+  characterProfile: string;
   name: string;
   roleLabel: string;
   homeBuildingId: string;
@@ -191,10 +327,14 @@ export interface CitizenState {
   salaryPerShiftVND: number;
   walletVND: number;
   needs: CitizenNeeds;
+  personality: CitizenPersonality;
   preferences: string[];
-  relationships: Record<string, number>; // npcId -> affinity 0..100
+  relationships: Record<string, number>; // npcId -> affinity 0..100 (legacy sync)
   schedule: CitizenScheduleBlock[];
   currentActivity: CitizenActivity;
+  fsmState: CitizenFSMState;
+  animationState: NPCAnimationState;
+  currentDistrictId: DistrictId;
   currentBuildingId: string | null;
   targetBuildingId: string;
   waypointIds: string[];
@@ -208,11 +348,141 @@ export interface CitizenState {
   lastThought: string;
   lastPaydayDay: number;
   lastPaidShift: ShiftType | null;
+  paidShiftKeys: string[];
   lastCafeOrderMinute: number;
+  decisionCooldownUntilMinute: number;
+  lastDecisionScore: number;
+  activeInterruption: ScheduleInterruption | null;
+  activeInteractionId: string | null;
+  interactionPartnerId: string | null;
+  groupId: string | null;
+  importantMemories: CitizenMemoryEntry[];
+  visualProfile: CitizenVisualProfile;
   reservedSlotKey?: string | null;
   stuckSeconds?: number;
   lastProgressX?: number;
   lastProgressZ?: number;
+  navRecoveryCount: number;
+  lastEvalTotalMinutes: number;
+}
+
+export interface ResidenceState {
+  buildingId: string;
+  name: string;
+  capacity: number;
+  residentIds: string[];
+  availableBeds: number;
+  comfortScore: number; // 0..100
+  entrancePos: [number, number];
+  isOperational: boolean;
+}
+
+export interface JobAssignment {
+  jobId: string;
+  employeeId: string;
+  employerId: string;
+  workplaceBuildingId: string;
+  roleTitle: string;
+  salaryPerShiftVND: number;
+  workStartHour: number;
+  workEndHour: number;
+  employmentState: 'Active' | 'OnBreak' | 'Unassigned';
+  paidShiftKeys: string[];
+  totalShiftsCompleted: number;
+}
+
+export type RelationshipType =
+  | 'Family'
+  | 'Friend'
+  | 'Colleague'
+  | 'Acquaintance'
+  | 'Stranger'
+  | 'BusinessContact';
+
+export interface RelationshipRecord {
+  pairKey: string;
+  aId: string;
+  bId: string;
+  type: RelationshipType;
+  affinity: number; // 0..100
+  familiarity: number; // 0..100
+  lastInteractionTotalMinutes: number;
+  cooldownUntilTotalMinutes: number;
+  interactionCount: number;
+  history: string[];
+}
+
+export interface InteractionPointDef {
+  slotId: string;
+  buildingId: string;
+  kind:
+    | 'cafe_seat'
+    | 'park_bench'
+    | 'bakery_seat'
+    | 'restaurant_seat'
+    | 'meetup_spot'
+    | 'work_station';
+  x: number;
+  z: number;
+  facingY: number;
+  outdoors: boolean;
+}
+
+export interface InteractionSlotReservation {
+  slotId: string;
+  buildingId: string;
+  occupantNpcId: string;
+  reservedAtTotalMinutes: number;
+  expiresAtTotalMinutes: number;
+  x: number;
+  z: number;
+  facingY: number;
+}
+
+export interface NPCInteractionSession {
+  interactionId: string;
+  participantIds: [string, string];
+  step: 'Approach' | 'Orient' | 'Animating' | 'Completed';
+  startedTotalMinutes: number;
+  durationSimMinutes: number;
+  topic: string;
+  slotId: string | null;
+  spotX: number;
+  spotZ: number;
+  outcomeApplied: boolean;
+}
+
+export interface NPCGroupState {
+  groupId: string;
+  name: string;
+  memberIds: string[];
+  leaderId: string;
+  sharedDestinationBuildingId: string;
+  sharedActivity: CitizenActivity;
+  groupState: 'Forming' | 'Traveling' | 'Participating' | 'Disbanded';
+  createdAtTotalMinutes: number;
+  expiresAtTotalMinutes: number;
+}
+
+export interface RegularCustomerProfile {
+  npcId: string;
+  visitCount: number;
+  lastVisitTotalMinutes: number;
+  favoriteProducts: string[];
+  spendingHistoryVND: number;
+  satisfactionHistory: number[];
+  knownStaffIds: string[];
+  preferredSeatSlotId: string | null;
+  loyaltyTier: 'Visitor' | 'Familiar' | 'Regular' | 'VIP';
+}
+
+export interface NPCSimulationLODMetrics {
+  activeNpcCount: number;
+  abstractNpcCount: number;
+  activeInteractionsCount: number;
+  activeReservationsCount: number;
+  activeGroupsCount: number;
+  lastStepMs: number;
 }
 
 export interface CityProductItem {
@@ -496,6 +766,18 @@ export interface CitySimulationState {
   placedDecorations: Record<string, PlacedDecorationRecord>;
   buildingLevels: Record<string, number>; // Includes core buildings like bld_brew_dream
   nextConstructionSeq: number;
+  // Master Prompt 15: Living Citizens & Social AI State
+  residences: Record<string, ResidenceState>;
+  jobs: Record<string, JobAssignment>;
+  relationshipRecords: Record<string, RelationshipRecord>;
+  slotReservations: Record<string, InteractionSlotReservation>;
+  activeInteractions: Record<string, NPCInteractionSession>;
+  npcGroups: Record<string, NPCGroupState>;
+  regularCustomers: Record<string, RegularCustomerProfile>;
+  npcLodMetrics: NPCSimulationLODMetrics;
+  followedNpcId: string | null;
+  pendingFocusBuildingId: string | null;
+  pendingFocusNpcId: string | null;
 }
 
 export interface CafeOrderDispatch {
@@ -531,6 +813,8 @@ export interface CityViewportProps {
   onBuyPastryFromBakery: (itemId: string, isWholesale: boolean) => void;
   onTalkCitizen: (npcId: string) => void;
   onTriggerSpawnAtCafe: (npcId: string) => void;
+  onFollowCitizen?: (npcId: string | null) => void;
+  onConsumePendingFocus?: () => void;
   onBuilderCashDelta?: (deltaVND: number, noticeMsg?: string) => void;
   onNotify?: (msg: string) => void;
 }

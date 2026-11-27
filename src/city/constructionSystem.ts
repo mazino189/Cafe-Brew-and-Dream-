@@ -3,6 +3,7 @@ import {
   BUILDING_BY_ID,
   BUILDING_ENTRANCE_NODE,
   CITY_BUILDINGS,
+  getDistrictForPoint,
   getRotatedFootprint,
   PEDESTRIAN_NODES,
 } from './cityWorldData';
@@ -13,6 +14,20 @@ import {
   MODULAR_ROAD_BY_ID,
 } from './constructionData';
 import {
+  buildCitizenVisualProfile,
+  CITIZEN_ARCHETYPES,
+  createInitialCitizenNeeds,
+  generateDailyScheduleForCitizen,
+  splitVietnameseName,
+} from './npcArchetypes';
+import {
+  cancelCitizenInteraction,
+  reconcileJobs,
+  reconcileResidences,
+  releaseCitizenSlots,
+  relocateDisplacedResidents,
+} from './npcSocialAndBusiness';
+import {
   AABB2D,
   BusinessState,
   CitizenState,
@@ -22,6 +37,7 @@ import {
   ConstructedRoadRecord,
   DemolitionImpactInfo,
   LandPlotState,
+  OccupationArchetypeId,
   PlacementValidationResult,
   RoadNode,
 } from './types';
@@ -1032,10 +1048,20 @@ const NEW_CITIZEN_NAMES = [
 const NEW_CITIZEN_ARCHETYPES = [
   'npc_mai_anh',
   'npc_minh_khoa',
-  'npc_tuan_anh',
-  'npc_chi_linh',
+  'npc_tuan_linh',
+  'npc_chi_hanh',
   'npc_co_tu',
   'npc_anh_tai',
+];
+const NEW_CITIZEN_OCCUPATIONS: OccupationArchetypeId[] = [
+  'Student',
+  'OfficeWorker',
+  'Barista',
+  'Baker',
+  'Teacher',
+  'ShopOwner',
+  'DeliveryWorker',
+  'RetiredCitizen',
 ];
 
 function createResidentForBuilding(
@@ -1048,57 +1074,45 @@ function createResidentForBuilding(
   const npcId = `cit_res_${buildingId}_${indexOffset}`;
   const name = NEW_CITIZEN_NAMES[idx % NEW_CITIZEN_NAMES.length];
   const archetypeId = NEW_CITIZEN_ARCHETYPES[idx % NEW_CITIZEN_ARCHETYPES.length];
+  const occupationKey = NEW_CITIZEN_OCCUPATIONS[idx % NEW_CITIZEN_OCCUPATIONS.length];
+  const archDef = CITIZEN_ARCHETYPES[occupationKey];
+  const { firstName, lastName } = splitVietnameseName(name);
+  const personality = { ...archDef.defaultPersonality };
+  const walletVND = 320000;
+  const salaryPerShiftVND = Math.round(
+    (archDef.incomeRangeVND[0] + archDef.incomeRangeVND[1]) / 2
+  );
+  const schedule = generateDailyScheduleForCitizen({
+    occupationKey,
+    ageCategory: archDef.ageCategory,
+    homeBuildingId: buildingId,
+    jobBuildingId: 'bld_office',
+    personality,
+  });
 
   return {
     npcId,
     archetypeId,
+    occupationKey,
+    firstName,
+    lastName,
+    ageCategory: archDef.ageCategory,
+    characterProfile: `${archDef.label} mới dọn đến khu quy hoạch.`,
     name: `${name}`,
-    roleLabel: 'Cư dân Khu Mới',
+    roleLabel: archDef.label,
     homeBuildingId: buildingId,
     jobBuildingId: 'bld_office',
-    salaryPerShiftVND: 140000,
-    walletVND: 320000,
-    needs: { energy: 85, hunger: 80, caffeine: 65, social: 75, health: 92 },
-    preferences: ['Cà phê sữa đá', 'Bánh sừng bò'],
+    salaryPerShiftVND,
+    walletVND,
+    needs: createInitialCitizenNeeds(occupationKey, walletVND),
+    personality,
+    preferences: [...archDef.defaultPreferences],
     relationships: { cit_anh_duy: 72 },
-    schedule: [
-      {
-        startHour: 6.5,
-        endHour: 9.0,
-        activity: 'VisitingCafe',
-        targetBuildingId: 'bld_brew_dream',
-        label: 'Ghé Brew & Dream uống cà phê sáng',
-      },
-      {
-        startHour: 9.0,
-        endHour: 12.0,
-        activity: 'Working',
-        targetBuildingId: 'bld_office',
-        label: 'Làm việc tại phố thương mại',
-      },
-      {
-        startHour: 12.0,
-        endHour: 14.0,
-        activity: 'Shopping',
-        targetBuildingId: 'bld_restaurant',
-        label: 'Ăn trưa & mua sắm',
-      },
-      {
-        startHour: 14.0,
-        endHour: 17.5,
-        activity: 'RelaxingInPark',
-        targetBuildingId: 'bld_park_plaza',
-        label: 'Dạo công viên chiều',
-      },
-      {
-        startHour: 17.5,
-        endHour: 24.0,
-        activity: 'ReturningHome',
-        targetBuildingId: buildingId,
-        label: 'Về nhà mới nghỉ ngơi',
-      },
-    ],
+    schedule,
     currentActivity: 'AtHome',
+    fsmState: 'Idle',
+    animationState: 'idle',
+    currentDistrictId: getDistrictForPoint(entrancePos[0], entrancePos[1]),
     currentBuildingId: buildingId,
     targetBuildingId: buildingId,
     waypointIds: [],
@@ -1112,11 +1126,32 @@ function createResidentForBuilding(
     lastThought: 'Ngôi nhà mới thật tiện nghi, sáng mai ghé Brew & Dream uống cà phê!',
     lastPaydayDay: 0,
     lastPaidShift: null,
+    paidShiftKeys: [],
     lastCafeOrderMinute: -90,
+    decisionCooldownUntilMinute: -999,
+    lastDecisionScore: 50,
+    activeInterruption: null,
+    activeInteractionId: null,
+    interactionPartnerId: null,
+    groupId: null,
+    importantMemories: [
+      {
+        id: `mem_movein_${npcId}`,
+        day: state.clock.day,
+        minuteOfDay: Math.floor(state.clock.minuteOfDay),
+        category: 'housing',
+        summary: 'Chuyển đến sinh sống tại khu dân cư mới của Brew & Dream Town.',
+        sentiment: 'positive',
+        relatedEntityId: buildingId,
+      },
+    ],
+    visualProfile: buildCitizenVisualProfile(npcId, archetypeId, archDef.ageCategory, occupationKey),
     reservedSlotKey: null,
     stuckSeconds: 0,
     lastProgressX: entrancePos[0],
     lastProgressZ: entrancePos[1],
+    navRecoveryCount: 0,
+    lastEvalTotalMinutes: (state.clock.day - 1) * 1440 + state.clock.minuteOfDay,
   };
 }
 
@@ -1193,6 +1228,8 @@ export function registerConstructedBuilding(
         rec.assignedCitizenIds.push(cit.npcId);
       }
     }
+    reconcileResidences(state);
+    reconcileJobs(state);
   } else if (rec.subCategory === 'police' || rec.subCategory === 'fire') {
     state.services.safetyScore = Math.min(100, state.services.safetyScore + 4);
   }
@@ -1455,16 +1492,12 @@ export function demolishConstructedBuilding(
   const safeNodes = getCombinedPedestrianNodes(state);
   const safeCoord = safeNodes[safeNodeId] ?? { x: 0, z: 6.2 };
 
-  // Evacuate & reassign all citizens safely so ZERO NPCs target deleted building
+  // Evacuate & reassign all citizens safely via ResidenceState capacity + slot cleanup
+  relocateDisplacedResidents(state, buildingId);
+
   for (const cit of Object.values(state.citizens)) {
-    if (cit.homeBuildingId === buildingId) {
-      cit.homeBuildingId = 'bld_apt_alpha';
-      cit.schedule = cit.schedule.map((blk) =>
-        blk.targetBuildingId === buildingId
-          ? { ...blk, targetBuildingId: 'bld_apt_alpha', label: 'Về chung cư Họa Mi' }
-          : blk
-      );
-    }
+    cancelCitizenInteraction(state, cit.npcId);
+    releaseCitizenSlots(state, cit.npcId);
     if (cit.jobBuildingId === buildingId) {
       cit.jobBuildingId = 'bld_office';
     }
@@ -1477,6 +1510,7 @@ export function demolishConstructedBuilding(
       cit.waypointIds = [safeNodeId];
       cit.waypointIndex = 0;
       cit.reservedSlotKey = null;
+      cit.fsmState = 'ReturningHome';
     }
   }
 
@@ -1486,6 +1520,7 @@ export function demolishConstructedBuilding(
   }
   delete state.buildings[buildingId];
   delete state.buildingLevels[buildingId];
+  delete state.residences[buildingId];
 
   const plot = state.landPlots[rec.plotId];
   if (plot && plot.occupyingBuildingId === buildingId) {
@@ -1493,6 +1528,8 @@ export function demolishConstructedBuilding(
   }
 
   delete state.constructedBuildings[buildingId];
+  reconcileResidences(state);
+  reconcileJobs(state);
 
   logConstructionTx(state, {
     fromId: 'city_treasury',

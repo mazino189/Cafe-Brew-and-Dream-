@@ -11,7 +11,7 @@ import {
   VehicleRoute,
 } from './types';
 
-export const CITY_SAVE_VERSION = 3;
+export const CITY_SAVE_VERSION = 4;
 export const CITY_SAVE_STORAGE_KEY = 'brew_and_dream_town_save_v1';
 
 /**
@@ -1353,4 +1353,29 @@ export const CITY_EVENTS: CityEventDef[] = [
  */
 export function getArchetypeForCitizen(archetypeId: string): NPCPersonalityModel {
   return NPC_ARCHETYPES.find((a) => a.archetypeId === archetypeId) ?? NPC_ARCHETYPES[0];
+}
+
+export function getDistrictForPoint(x: number, z: number): DistrictDef['id'] {
+  for (const dist of CITY_DISTRICTS) {
+    if (
+      x >= dist.bounds.minX &&
+      x <= dist.bounds.maxX &&
+      z >= dist.bounds.minZ &&
+      z <= dist.bounds.maxZ
+    ) {
+      return dist.id;
+    }
+  }
+  let bestId: DistrictDef['id'] = 'dist_01_coffee';
+  let bestDistSq = Infinity;
+  for (const dist of CITY_DISTRICTS) {
+    const cx = (dist.bounds.minX + dist.bounds.maxX) / 2;
+    const cz = (dist.bounds.minZ + dist.bounds.maxZ) / 2;
+    const dSq = (x - cx) ** 2 + (z - cz) ** 2;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestId = dist.id;
+    }
+  }
+  return bestId;
 }
