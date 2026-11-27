@@ -174,6 +174,10 @@ export interface ArticulatedHumanRig {
   rightLeg: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
+  leftElbow: THREE.Group;
+  rightElbow: THREE.Group;
+  leftHandSocket: THREE.Group;
+  rightHandSocket: THREE.Group;
   handDrinkMount: THREE.Group;
   face: FaceRig;
 }
@@ -475,26 +479,46 @@ function buildSingleHuman(
     torsoGroup.add(band, cupL, cupR);
   }
 
-  // ---- Arms (pivoted at shoulders) ----
+  // ---- Two-Bone Articulated Arms (Shoulder -> Elbow -> Hand Socket) ----
   const makeArm = (side: -1 | 1) => {
     const armPivot = new THREE.Group();
     armPivot.position.set(side * 0.25, 0.52, 0);
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.05, 0.34, 8), matTop);
-    sleeve.position.y = -0.17;
-    sleeve.castShadow = enableShadows;
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.058, 8, 8), matSkin);
-    hand.position.y = -0.38;
-    armPivot.add(sleeve, hand);
-    return armPivot;
+
+    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.052, 0.19, 8), matTop);
+    upperArm.position.y = -0.095;
+    upperArm.castShadow = enableShadows;
+
+    const elbowPivot = new THREE.Group();
+    elbowPivot.position.set(0, -0.19, 0);
+
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.044, 0.18, 8), matTop);
+    forearm.position.y = -0.09;
+    forearm.castShadow = enableShadows;
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.056, 8, 8), matSkin);
+    hand.position.y = -0.195;
+
+    const handSocket = new THREE.Group();
+    handSocket.position.set(0, -0.205, 0.045);
+
+    elbowPivot.add(forearm, hand, handSocket);
+    armPivot.add(upperArm, elbowPivot);
+    return { armPivot, elbowPivot, handSocket };
   };
-  const leftArm = makeArm(-1);
-  const rightArm = makeArm(1);
+  const leftArmBuilt = makeArm(-1);
+  const rightArmBuilt = makeArm(1);
+  const leftArm = leftArmBuilt.armPivot;
+  const rightArm = rightArmBuilt.armPivot;
+  const leftElbow = leftArmBuilt.elbowPivot;
+  const rightElbow = rightArmBuilt.elbowPivot;
+  const leftHandSocket = leftArmBuilt.handSocket;
+  const rightHandSocket = rightArmBuilt.handSocket;
   torsoGroup.add(leftArm, rightArm);
 
-  // Right-hand drink attachment point
+  // Right-hand drink attachment point (mounted inside rightHandSocket for IK consistency)
   const handDrinkMount = new THREE.Group();
-  handDrinkMount.position.set(0, -0.4, 0.09);
-  rightArm.add(handDrinkMount);
+  handDrinkMount.position.set(0, 0, 0.02);
+  rightHandSocket.add(handDrinkMount);
 
   // Signature Left-Hand / Wrist Props
   if (!isFemaleCompanion && spec.propType === 'phone_watch') {
@@ -829,6 +853,10 @@ function buildSingleHuman(
     rightLeg,
     leftArm,
     rightArm,
+    leftElbow,
+    rightElbow,
+    leftHandSocket,
+    rightHandSocket,
     handDrinkMount,
     face,
   };
@@ -1075,3 +1103,155 @@ export function buildDrinkProp(recipeId: string): THREE.Group {
 
   return drink;
 }
+
+const _ikShoulderPos = new THREE.Vector3();
+const _ikToTarget = new THREE.Vector3();
+
+/**
+ * Analytical 2-bone arm IK solver in character torso-local coordinates.
+ * Upper arm = 0.19m, Forearm = 0.205m -> total reach ~0.395m.
+ */
+export function solveAndApplyArmIK(
+  rig: ArticulatedHumanRig,
+  side: 'left' | 'right',
+  bodyLocalTarget: [number, number, number],
+  weight: number,
+  dt: number
+): void {
+  const w = Math.max(0, Math.min(1, weight));
+  if (w <= 0.001) return;
+
+  const arm = side === 'left' ? rig.leftArm : rig.rightArm;
+  const elbow = side === 'left' ? rig.leftElbow : rig.rightElbow;
+
+  const upperLen = 0.19;
+  const lowerLen = 0.205;
+  const maxReach = upperLen + lowerLen - 0.01;
+  const minReach = 0.09;
+
+  // Shoulder position relative to bodyGroup root (hips at 0.62 + shoulder at 0.52)
+  _ikShoulderPos.set(arm.position.x, rig.hipsGroup.position.y + arm.position.y, arm.position.z);
+  _ikToTarget.set(bodyLocalTarget[0], bodyLocalTarget[1], bodyLocalTarget[2]).sub(_ikShoulderPos);
+
+  const dist = Math.max(minReach, Math.min(maxReach, _ikToTarget.length()));
+  const dir = _ikToTarget.normalize();
+
+  // Law of cosines for elbow flexion angle
+  const cosShoulderOffset = Math.max(
+    -1,
+    Math.min(1, (upperLen * upperLen + dist * dist - lowerLen * lowerLen) / (2 * upperLen * dist))
+  );
+  const shoulderOffset = Math.acos(cosShoulderOffset);
+
+  const cosElbow = Math.max(
+    -1,
+    Math.min(1, (upperLen * upperLen + lowerLen * lowerLen - dist * dist) / (2 * upperLen * lowerLen))
+  );
+  // Natural forward elbow bend (negative X rotation bends forearm forward/up)
+  const targetElbowX = -(Math.PI - Math.acos(cosElbow));
+
+  // Aim shoulder downward vector (0, -1, 0) toward target direction + upward elbow lift
+  const horiz = Math.hypot(dir.x, dir.z);
+  const pitchFromDown = Math.atan2(dir.z, -dir.y);
+  const rollFromSide = Math.atan2(dir.x, Math.max(0.08, Math.hypot(dir.y, dir.z)));
+  const targetShoulderX = -(pitchFromDown - shoulderOffset * 0.48);
+  const targetShoulderZ = side === 'left' ? Math.max(-0.6, Math.min(0.4, rollFromSide)) : Math.min(0.6, Math.max(-0.4, rollFromSide));
+  const targetShoulderY = side === 'left' ? Math.min(0.5, horiz * 0.22) : -Math.min(0.5, horiz * 0.22);
+
+  const dampSpeed = 16;
+  arm.rotation.x = THREE.MathUtils.damp(arm.rotation.x, THREE.MathUtils.lerp(arm.rotation.x, targetShoulderX, w), dampSpeed, dt);
+  arm.rotation.z = THREE.MathUtils.damp(arm.rotation.z, THREE.MathUtils.lerp(arm.rotation.z, targetShoulderZ, w), dampSpeed, dt);
+  arm.rotation.y = THREE.MathUtils.damp(arm.rotation.y, THREE.MathUtils.lerp(arm.rotation.y, targetShoulderY, w), dampSpeed, dt);
+  elbow.rotation.x = THREE.MathUtils.damp(elbow.rotation.x, THREE.MathUtils.lerp(elbow.rotation.x, targetElbowX, w), dampSpeed, dt);
+}
+
+/**
+ * Applies procedural interaction pose + optional 2-bone IK overlay for Player & NPC actions.
+ */
+export function applyInteractionArmPose(
+  rig: ArticulatedHumanRig,
+  actionName: string,
+  progress01: number,
+  usesTwoHands: boolean,
+  dt: number,
+  elapsed: number,
+  handTargetLocal?: [number, number, number]
+): void {
+  const pulse = Math.sin(progress01 * Math.PI);
+  const spd = 14;
+
+  // Base carry or action IK target
+  if (actionName === 'PickupLow') {
+    rig.hipsGroup.position.y = THREE.MathUtils.damp(rig.hipsGroup.position.y, 0.62 - 0.16 * pulse, spd, dt);
+    rig.torsoGroup.rotation.x = THREE.MathUtils.damp(rig.torsoGroup.rotation.x, 0.34 * pulse, spd, dt);
+    solveAndApplyArmIK(rig, 'right', handTargetLocal ?? [0.18, 0.56, 0.36], 0.95, dt);
+    return;
+  }
+
+  if (actionName === 'PickupMid' || actionName === 'PickupHigh' || actionName === 'ReachForObject') {
+    const reachY = actionName === 'PickupHigh' ? 1.32 : 1.02;
+    rig.torsoGroup.rotation.x = THREE.MathUtils.damp(rig.torsoGroup.rotation.x, 0.14 * pulse, spd, dt);
+    solveAndApplyArmIK(rig, 'right', handTargetLocal ?? [0.22, reachY, 0.42], 0.95, dt);
+    if (usesTwoHands) {
+      solveAndApplyArmIK(rig, 'left', [-0.22, reachY, 0.42], 0.95, dt);
+    }
+    return;
+  }
+
+  if (actionName === 'PlaceOnSurface' || actionName === 'DropItem' || actionName === 'HandoverDrink' || actionName === 'ReceiveDrink') {
+    const ext = Math.sin(Math.min(1, progress01 * 1.15) * Math.PI);
+    const ty = actionName === 'DropItem' ? 0.68 : 1.04;
+    solveAndApplyArmIK(rig, 'right', [0.2, ty, 0.32 + 0.16 * ext], 0.96, dt);
+    if (usesTwoHands) {
+      solveAndApplyArmIK(rig, 'left', [-0.2, ty, 0.32 + 0.16 * ext], 0.96, dt);
+    }
+    return;
+  }
+
+  if (actionName === 'OperateGrinder' || actionName === 'OperateEspresso' || actionName === 'SteamMilk' || actionName === 'PourDrink') {
+    const jitter = Math.sin(elapsed * 18) * 0.03;
+    rig.torsoGroup.rotation.x = THREE.MathUtils.damp(rig.torsoGroup.rotation.x, 0.08, spd, dt);
+    solveAndApplyArmIK(rig, 'right', [0.2, 1.06 + jitter, 0.42], 0.95, dt);
+    solveAndApplyArmIK(rig, 'left', [-0.2, 1.04 - jitter, 0.38], 0.85, dt);
+    return;
+  }
+
+  if (actionName === 'OpenDoor' || actionName === 'CloseDoor') {
+    const sweep = actionName === 'OpenDoor' ? -0.18 * pulse : 0.18 * pulse;
+    solveAndApplyArmIK(rig, 'right', [0.22 + sweep, 1.02, 0.42], 0.95, dt);
+    return;
+  }
+
+  if (actionName === 'CarryOneHand' || actionName === 'CarryTwoHands') {
+    solveAndApplyArmIK(rig, 'right', [0.22, 1.01, 0.34], 0.95, dt);
+    if (usesTwoHands || actionName === 'CarryTwoHands') {
+      solveAndApplyArmIK(rig, 'left', [-0.22, 1.01, 0.34], 0.95, dt);
+    } else {
+      rig.leftElbow.rotation.x = THREE.MathUtils.damp(rig.leftElbow.rotation.x, -0.12, spd, dt);
+    }
+    return;
+  }
+
+  if (actionName === 'SipDrink' || actionName === 'InspectDrink') {
+    const lift = actionName === 'SipDrink' ? Math.sin(progress01 * Math.PI) : 0.6;
+    solveAndApplyArmIK(rig, 'right', [0.16, 1.04 + lift * 0.24, 0.34 - lift * 0.06], 0.95, dt);
+    return;
+  }
+
+  if (actionName === 'PayTapCard' || actionName === 'PayHandCash' || actionName === 'OrderPoint') {
+    const reach = Math.sin(progress01 * Math.PI);
+    solveAndApplyArmIK(rig, 'right', [0.16, 1.06 + 0.06 * reach, 0.38 + 0.08 * reach], 0.92, dt);
+    return;
+  }
+
+  if (actionName === 'GreetNod' || actionName === 'WaveGoodbye') {
+    const wave = Math.sin(elapsed * 8) * 0.08;
+    solveAndApplyArmIK(rig, 'right', [0.26 + wave, 1.28, 0.24], 0.9, dt);
+    return;
+  }
+
+  // Gentle elbow relaxation when idle/walking without IK
+  rig.leftElbow.rotation.x = THREE.MathUtils.damp(rig.leftElbow.rotation.x, -0.14, 10, dt);
+  rig.rightElbow.rotation.x = THREE.MathUtils.damp(rig.rightElbow.rotation.x, -0.14, 10, dt);
+}
+

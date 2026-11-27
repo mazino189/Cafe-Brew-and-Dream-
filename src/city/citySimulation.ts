@@ -1,4 +1,6 @@
 import { ShiftType } from '../core/engines';
+import { createInitialInteractionWorldState } from '../interaction/interactionCatalog';
+import { sanitizeInteractionWorldOnLoad } from '../interaction/interactionEngine';
 import {
   BUILDING_BY_ID,
   CITY_BUILDINGS,
@@ -1102,6 +1104,7 @@ export function createInitialCityState(playerCashVND = 12450000): CitySimulation
     followedNpcId: null,
     pendingFocusBuildingId: null,
     pendingFocusNpcId: null,
+    interactionWorld: createInitialInteractionWorldState(),
   };
 
   reconcileResidences(state);
@@ -1913,6 +1916,7 @@ export function migrateSavePayload(raw: unknown): FullGameSaveEnvelope | null {
     followedNpcId: incoming.followedNpcId ?? null,
     pendingFocusBuildingId: null,
     pendingFocusNpcId: null,
+    interactionWorld: sanitizeInteractionWorldOnLoad(incoming.interactionWorld),
   };
 
   recomputePlotRoadAccess(mergedCity);

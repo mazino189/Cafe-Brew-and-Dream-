@@ -11,7 +11,7 @@ import {
   VehicleRoute,
 } from './types';
 
-export const CITY_SAVE_VERSION = 4;
+export const CITY_SAVE_VERSION = 5;
 export const CITY_SAVE_STORAGE_KEY = 'brew_and_dream_town_save_v1';
 
 /**

@@ -1,4 +1,6 @@
 import { CameraMode } from '../city/types';
+import { DEFAULT_KEY_BINDINGS } from '../interaction/interactionCatalog';
+import { InteractionKeyBindings } from '../interaction/types';
 
 export interface UnifiedInputFrame {
   moveX: number; // -1..1
@@ -8,6 +10,9 @@ export interface UnifiedInputFrame {
   zoomDelta: number;
   sprint: boolean;
   interactPressed: boolean;
+  confirmPressed: boolean;
+  dropOrCancelPressed: boolean;
+  toggleAudioMutePressed: boolean;
   toggleModePressed: boolean;
   toggleStylePressed: boolean;
   toggleHudPressed: boolean;
@@ -28,22 +33,30 @@ export class UnifiedInputRouter {
   private lookAccumY = 0;
   private zoomAccum = 0;
   private queuedInteract = false;
+  private queuedConfirm = false;
+  private queuedDropOrCancel = false;
+  private queuedAudioMute = false;
   private queuedModeToggle = false;
   private queuedStyleToggle = false;
   private queuedHudToggle = false;
   private queuedRotate = false;
   private queuedBuildMode = false;
   private prevGamepadInteract = false;
+  private prevGamepadCancel = false;
   private prevGamepadMode = false;
 
   public sensitivity = 1.0;
+  public bindings: InteractionKeyBindings = { ...DEFAULT_KEY_BINDINGS };
 
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     this.keys[e.code] = true;
     const k = e.key.toLowerCase();
     if (!e.repeat) {
-      if (k === 'e') this.queuedInteract = true;
+      if (k === this.bindings.interact) this.queuedInteract = true;
+      else if (k === this.bindings.confirm) this.queuedConfirm = true;
+      else if (k === this.bindings.dropOrCancel || e.key === 'Escape') this.queuedDropOrCancel = true;
+      else if (k === this.bindings.toggleAudioMute) this.queuedAudioMute = true;
       else if (k === 'm') this.queuedModeToggle = true;
       else if (k === 'v') this.queuedStyleToggle = true;
       else if (k === 'h') this.queuedHudToggle = true;
@@ -87,6 +100,18 @@ export class UnifiedInputRouter {
     this.queuedInteract = true;
   }
 
+  public triggerConfirm() {
+    this.queuedConfirm = true;
+  }
+
+  public triggerDropOrCancel() {
+    this.queuedDropOrCancel = true;
+  }
+
+  public triggerToggleAudioMute() {
+    this.queuedAudioMute = true;
+  }
+
   public triggerModeToggle() {
     this.queuedModeToggle = true;
   }
@@ -128,10 +153,13 @@ export class UnifiedInputRouter {
         }
         gpSprint = Boolean(pad.buttons[4]?.pressed || pad.buttons[2]?.pressed);
         const btnInteract = Boolean(pad.buttons[0]?.pressed);
+        const btnCancel = Boolean(pad.buttons[1]?.pressed);
         const btnMode = Boolean(pad.buttons[3]?.pressed || pad.buttons[8]?.pressed);
         if (btnInteract && !this.prevGamepadInteract) this.queuedInteract = true;
+        if (btnCancel && !this.prevGamepadCancel) this.queuedDropOrCancel = true;
         if (btnMode && !this.prevGamepadMode) this.queuedModeToggle = true;
         this.prevGamepadInteract = btnInteract;
+        this.prevGamepadCancel = btnCancel;
         this.prevGamepadMode = btnMode;
       }
     } catch {
@@ -157,6 +185,9 @@ export class UnifiedInputRouter {
         canWalk &&
         Boolean(this.keys.ShiftLeft || this.keys.ShiftRight || this.virtualSprint || gpSprint),
       interactPressed: this.queuedInteract,
+      confirmPressed: this.queuedConfirm,
+      dropOrCancelPressed: this.queuedDropOrCancel,
+      toggleAudioMutePressed: this.queuedAudioMute,
       toggleModePressed: this.queuedModeToggle,
       toggleStylePressed: this.queuedStyleToggle,
       toggleHudPressed: this.queuedHudToggle,
@@ -168,6 +199,9 @@ export class UnifiedInputRouter {
     this.lookAccumY = 0;
     this.zoomAccum = 0;
     this.queuedInteract = false;
+    this.queuedConfirm = false;
+    this.queuedDropOrCancel = false;
+    this.queuedAudioMute = false;
     this.queuedModeToggle = false;
     this.queuedStyleToggle = false;
     this.queuedHudToggle = false;

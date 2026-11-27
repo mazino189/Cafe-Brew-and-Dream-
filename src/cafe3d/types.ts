@@ -1,5 +1,6 @@
 import { DrinkRecipeModel, EvaluationOutput, NPCPersonalityModel, ShiftType } from '../core/engines';
 import { StartupConfig, UpgradeItem } from '../core/data';
+import { CustomerOrderRecord, InteractionWorldState } from '../interaction/types';
 
 export type ExpressionType =
   | 'neutral'
@@ -55,6 +56,23 @@ export interface Cafe3DSceneProps {
   upgrades: UpgradeItem[];
   startupConfig: StartupConfig;
   isPaused: boolean;
+  interactionWorld?: InteractionWorldState;
+  ingredientsRemaining?: Record<string, number>;
+  currentSimMinute?: number;
+  onConsumeRecipeIngredients?: (recipeId: string) => boolean;
+  onAddIngredientStock?: (ingredientId: string, units: number) => void;
+  onRecordServicePayment?: (
+    amountVND: number,
+    tipVND: number,
+    description: string,
+    idempotencyKey: string
+  ) => boolean;
+  onRecordServiceEvaluation?: (
+    order: CustomerOrderRecord,
+    stars: number,
+    feedbackQuote: string
+  ) => void;
+  onNotify?: (msg: string) => void;
   onSelectTicket: (ticketId: string) => void;
   onServeQuick: (ticketId: string) => void;
   onOpenBarista: (ticketId: string) => void;

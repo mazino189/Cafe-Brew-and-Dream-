@@ -2,9 +2,42 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildCharacterActorRig, CharacterActorRig, updateFaceExpression } from '../cafe3d/characterRig';
+import {
+  applyInteractionArmPose,
+  buildCharacterActorRig,
+  CharacterActorRig,
+  updateFaceExpression,
+} from '../cafe3d/characterRig';
 import { createCafeTextures } from '../cafe3d/textures';
 import { ExpressionType } from '../cafe3d/types';
+import {
+  GRIP_PROFILES,
+} from '../interaction/interactionCatalog';
+import {
+  cancelPlayerInteraction,
+  detectBestCandidates,
+  dropHeldItem,
+  executeCandidateInteraction,
+  handoverDrinkToCustomer,
+  operateBaristaStation,
+  processOrderPayment,
+  respondToCustomerDialogue,
+  spawnCustomerForService,
+  startAnimatedPickup,
+  stepInteractionWorld,
+} from '../interaction/interactionEngine';
+import { ProceduralInteractionAudio } from '../interaction/proceduralAudio';
+import {
+  buildHingedDoorMesh,
+  buildPhysicalItemMesh,
+  buildSpillDecalMesh,
+  buildStorageCrateMesh,
+} from '../interaction/propMeshes';
+import {
+  InteractionDetectionCandidate,
+  InteractionEngineCallbacks,
+  PaymentMethod,
+} from '../interaction/types';
 import { formatCityClock } from '../city/citySimulation';
 import {
   BUILDING_BY_ID,
@@ -173,8 +206,20 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
 
   const [nearbyInteractable, setNearbyInteractable] = useState<UnifiedInteractable | null>(null);
   const [nearbyCitizenId, setNearbyCitizenId] = useState<string | null>(null);
+  const [nearbyCandidates, setNearbyCandidates] = useState<InteractionDetectionCandidate[]>([]);
+  const [activeDialogueCustId, setActiveDialogueCustId] = useState<string | null>(null);
+  const [interactionNotice, setInteractionNotice] = useState<string | null>(null);
+  const [audioMuted, setAudioMuted] = useState<boolean>(
+    props.cityState.interactionWorld?.audioMuted ?? false
+  );
+  const [interactionHudTick, setInteractionHudTick] = useState<number>(0);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+
+  const audioRef = useRef<ProceduralInteractionAudio | null>(null);
+  if (!audioRef.current) {
+    audioRef.current = new ProceduralInteractionAudio();
+  }
 
   const cameraModeRef = useRef<CameraMode>(cameraMode);
   const cameraStyleRef = useRef<CameraStyle>(cameraStyle);
@@ -192,6 +237,7 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
   const hoverWorldPosRef = useRef<[number, number]>([2, -33]);
   const nearbyInteractableRef = useRef<UnifiedInteractable | null>(null);
   const nearbyCitizenRef = useRef<string | null>(null);
+  const nearbyCandidatesRef = useRef<InteractionDetectionCandidate[]>([]);
 
   followedNpcRef.current = followedNpcId;
 
@@ -209,6 +255,7 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
   freeDecoPlacementRef.current = freeDecoPlacement;
   nearbyInteractableRef.current = nearbyInteractable;
   nearbyCitizenRef.current = nearbyCitizenId;
+  nearbyCandidatesRef.current = nearbyCandidates;
 
   useEffect(() => {
     inputRouterRef.current.sensitivity = lookSensitivity;
@@ -327,7 +374,127 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
     setCamDistance(7.8);
   }, []);
 
+  const buildInteractionCallbacks = useCallback((): InteractionEngineCallbacks => {
+    const p = propsRef.current;
+    return {
+      getIngredients: () => p.ingredientsRemaining ?? {
+        ing_robusta: 1200,
+        ing_condensed_milk: 420,
+        ing_fresh_milk: 900,
+        ing_egg_cream: 450,
+        ing_peach_tea: 1100,
+        ing_ice: 3200,
+        ing_croissant: 40,
+      },
+      consumeIngredients: (recipeId) => p.onConsumeRecipeIngredients?.(recipeId) ?? true,
+      addIngredientStock: (ingredientId, units) => p.onAddIngredientStock?.(ingredientId, units),
+      addShopRevenueVND: (amountVND, tipVND, description, idempotencyKey) =>
+        p.onRecordServicePayment?.(amountVND, tipVND, description, idempotencyKey) ?? true,
+      recordOrderEvaluation: (order, stars, feedbackQuote) =>
+        p.onRecordServiceEvaluation?.(order, stars, feedbackQuote),
+      getCurrentShift: () => p.cityState.clock.currentShift,
+      getCurrentSimMinute: () => p.cityState.clock.minuteOfDay,
+      onPlayAudio: (cue) => {
+        if (audioRef.current) {
+          audioRef.current.muted = p.cityState.interactionWorld?.audioMuted ?? false;
+          audioRef.current.play(cue);
+        }
+      },
+      onNotify: (msg) => {
+        setInteractionNotice(msg);
+        p.onNotify?.(msg);
+      },
+    };
+  }, []);
+
+  const executeDropOrCancel = useCallback(() => {
+    const world = propsRef.current.cityState.interactionWorld;
+    if (!world) return;
+    const cbs = buildInteractionCallbacks();
+
+    if (world.player.fsmState === 'Interacting') {
+      cancelPlayerInteraction(world);
+      setInteractionNotice('Đã hủy tương tác an toàn.');
+      setInteractionHudTick((t) => t + 1);
+      return;
+    }
+
+    if (world.player.heldItemId) {
+      const [px, pz] = propsRef.current.cityState.playerPosition;
+      const res = dropHeldItem(world, px, pz, propsRef.current.cityState.playerFacingY, cbs);
+      setInteractionNotice(res.reason);
+      setInteractionHudTick((t) => t + 1);
+      return;
+    }
+
+    if (world.player.seatedPropId) {
+      const seat = world.seats[world.player.seatedPropId];
+      if (seat) {
+        const res = executeCandidateInteraction(
+          world,
+          {
+            id: seat.seatId,
+            category: 'ChairBench',
+            label: seat.label,
+            primaryAction: 'Stand',
+            actionLabel: 'Đứng dậy (E)',
+            x: seat.x,
+            y: seat.y,
+            z: seat.z,
+            distance: 0.2,
+            priorityScore: 200,
+            canExecute: true,
+            blockedReason: null,
+            keyHint: 'E',
+          },
+          cbs
+        );
+        setInteractionNotice(res.message);
+        setInteractionHudTick((t) => t + 1);
+      }
+      return;
+    }
+
+    if (activeDialogueCustId) {
+      setActiveDialogueCustId(null);
+    }
+  }, [activeDialogueCustId, buildInteractionCallbacks]);
+
   const executeContextualInteract = useCallback(() => {
+    const world = propsRef.current.cityState.interactionWorld;
+    const top = nearbyCandidatesRef.current[0];
+
+    if (world && top) {
+      const cbs = buildInteractionCallbacks();
+      if (top.category === 'CustomerDialogue') {
+        setActiveDialogueCustId(top.id);
+        const cust = world.customers[top.id];
+        const ord = cust?.orderId ? world.orders[cust.orderId] : null;
+        if (ord && ord.dialogueStage === 'none') {
+          const r = respondToCustomerDialogue(world, top.id, 'friendly', cbs);
+          setInteractionNotice(r.message);
+        } else {
+          setInteractionNotice(`Đang phục vụ ${top.label}`);
+        }
+        setInteractionHudTick((t) => t + 1);
+        return;
+      }
+
+      if (top.primaryAction === 'PickUp') {
+        const res = startAnimatedPickup(world, top.id);
+        setInteractionNotice(res.reason);
+        if (!res.ok) propsRef.current.onNotify?.(res.reason);
+        setInteractionHudTick((t) => t + 1);
+        return;
+      }
+
+      const res = executeCandidateInteraction(world, top, cbs);
+      setInteractionNotice(res.message);
+      if (!res.ok) propsRef.current.onNotify?.(res.message);
+      setInteractionHudTick((t) => t + 1);
+      return;
+    }
+
     const citId = nearbyCitizenRef.current;
     if (citId) {
       setSelectedCitizenId(citId);
@@ -379,7 +546,7 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
       setSelectedCitizenId(null);
       propsRef.current.onInteractBuildingAction(item.buildingId, 'primary');
     }
-  }, [enterBakeryInterior, exitBakeryInterior, switchCameraMode]);
+  }, [buildInteractionCallbacks, enterBakeryInterior, exitBakeryInterior, switchCameraMode]);
 
   const rotatePlacement = useCallback(() => {
     const step = buildToolRef.current.kind === 'decoration' ? 15 : 90;
@@ -442,6 +609,9 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
 
   const executeInteractRef = useRef(executeContextualInteract);
   executeInteractRef.current = executeContextualInteract;
+
+  const executeDropOrCancelRef = useRef(executeDropOrCancel);
+  executeDropOrCancelRef.current = executeDropOrCancel;
 
   const switchModeRef = useRef(switchCameraMode);
   switchModeRef.current = switchCameraMode;
@@ -630,6 +800,43 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
     );
     playerRig.root.rotation.y = propsRef.current.cityState.playerFacingY;
     scene.add(playerRig.root);
+
+    // Master Prompt 16: Physical World Props, Hinged Doors, Spills, Crates, Service Customers & Highlight Ring
+    const interactionPropsRoot = new THREE.Group();
+    interactionPropsRoot.name = 'InteractionPropsRoot';
+    scene.add(interactionPropsRoot);
+
+    const interactionHighlightRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.24, 0.34, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x8a57ea,
+        transparent: true,
+        opacity: 0.8,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    interactionHighlightRing.rotation.x = -Math.PI / 2;
+    interactionHighlightRing.visible = false;
+    scene.add(interactionHighlightRing);
+
+    const iItemMeshes = new Map<string, { group: THREE.Group; sig: string }>();
+    const iDoorMeshes = new Map<string, THREE.Group>();
+    const iSpillMeshes = new Map<string, THREE.Group>();
+    const iCrateMeshes = new Map<string, THREE.Group>();
+    const iServiceCustomerRigs = new Map<string, CharacterActorRig>();
+    let lastFootstepPhase = 0;
+
+    const disposeInteractionObj = (obj: THREE.Object3D) => {
+      obj.traverse((ch) => {
+        if ((ch as THREE.Mesh).isMesh) {
+          const m = ch as THREE.Mesh;
+          m.geometry?.dispose();
+          if (Array.isArray(m.material)) m.material.forEach((mt) => mt.dispose());
+          else m.material?.dispose();
+        }
+      });
+    };
 
     // Build Pooled Vehicle Rigs
     const vehicleRigs = new Map<string, VehicleRig>();
@@ -1018,6 +1225,34 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
       if (input.interactPressed) {
         executeInteractRef.current();
       }
+      if (input.dropOrCancelPressed) {
+        executeDropOrCancelRef.current();
+      }
+      if (input.toggleAudioMutePressed) {
+        const iw = cityState.interactionWorld;
+        if (iw) {
+          iw.audioMuted = !iw.audioMuted;
+          if (audioRef.current) audioRef.current.muted = iw.audioMuted;
+          setAudioMuted(iw.audioMuted);
+          setInteractionNotice(iw.audioMuted ? 'Đã tắt âm thanh tương tác.' : 'Đã bật âm thanh tương tác.');
+        }
+      }
+      if (input.confirmPressed) {
+        const iw = cityState.interactionWorld;
+        if (iw) {
+          const cbs = buildInteractionCallbacks();
+          const waitingOrd = Object.values(iw.orders).find(
+            (o) => o.paymentState !== 'Paid' && (o.orderState === 'Queued' || o.orderState === 'Ordering')
+          );
+          if (waitingOrd) {
+            const res = processOrderPayment(iw, waitingOrd.orderId, waitingOrd.paymentMethod, cbs);
+            setInteractionNotice(res.message);
+            setInteractionHudTick((t) => t + 1);
+          } else {
+            executeInteractRef.current();
+          }
+        }
+      }
 
       // Highlight selected Building Ring
       for (const [bId, ring] of envHandle.buildingSelectionRings.entries()) {
@@ -1028,15 +1263,34 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
       // Mode Ownership: OrbitControls enabled ONLY in Management / Inspection modes
       controls.enabled = cameraModeRef.current !== 'exploration';
 
+      // Step Unified Interaction World Simulation (Doors, Animated Player FSM, Service Customers)
+      const iWorld = cityState.interactionWorld;
+      const iCallbacks = buildInteractionCallbacks();
+      if (iWorld && !propsRef.current.isPaused) {
+        stepInteractionWorld(iWorld, dt, iCallbacks);
+      }
+
       // Player Controller Movement (Mode A: Exploration)
       let playerSpeedRatio = 0;
+      const isPlayerSeated = Boolean(iWorld?.player.seatedPropId);
+      const isPlayerLockedAnim =
+        iWorld?.player.fsmState === 'Interacting' && iWorld.player.activeAction === 'PickUp';
+
       if (cameraModeRef.current === 'exploration') {
         if (cameraStyleRef.current === 'spring_arm') {
           exploreYawRef.current -= input.lookDeltaX;
           explorePitchRef.current = Math.max(0.14, Math.min(1.05, explorePitchRef.current + input.lookDeltaY));
         }
 
-        if (Math.abs(input.moveX) > 0.04 || Math.abs(input.moveY) > 0.04) {
+        if (isPlayerSeated && iWorld?.player.seatedPropId && iWorld.seats[iWorld.player.seatedPropId]) {
+          const seat = iWorld.seats[iWorld.player.seatedPropId];
+          playerRig.root.position.set(seat.x, 0, seat.z);
+          playerRig.root.rotation.y = seat.facingY;
+          if (Math.abs(input.moveX) > 0.35 || Math.abs(input.moveY) > 0.35) {
+            // Moving automatically stands up smoothly from chair/bench
+            executeDropOrCancelRef.current();
+          }
+        } else if (!isPlayerLockedAnim && (Math.abs(input.moveX) > 0.04 || Math.abs(input.moveY) > 0.04)) {
           camera.getWorldDirection(_vForward);
           _vForward.y = 0;
           if (_vForward.lengthSq() < 0.0001) _vForward.set(0, 0, -1);
@@ -1071,7 +1325,6 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
             playerRig.root.rotation.y = targetAngle;
 
             if (cameraStyleRef.current === 'fixed_chase') {
-              // Smoothly align chase yaw behind player
               const diff = Math.atan2(
                 Math.sin(targetAngle + Math.PI - exploreYawRef.current),
                 Math.cos(targetAngle + Math.PI - exploreYawRef.current)
@@ -1082,6 +1335,10 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
             if (movedDist > 0.002) {
               playerSpeedRatio = input.sprint ? 1.0 : 0.62;
               playerWalkPhase += dt * (input.sprint ? 14.5 : 10.2);
+              if (Math.floor(playerWalkPhase / Math.PI) !== lastFootstepPhase) {
+                lastFootstepPhase = Math.floor(playerWalkPhase / Math.PI);
+                iCallbacks.onPlayAudio?.('footstep');
+              }
             }
           }
         }
@@ -1180,14 +1437,189 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
         }
       }
 
+      const heldPlayerItem = iWorld?.player.heldItemId ? iWorld.items[iWorld.player.heldItemId] : null;
+      const playerAnimState: NPCAnimationState = isPlayerSeated
+        ? 'sit'
+        : playerSpeedRatio > 0.05
+        ? playerSpeedRatio > 0.8
+          ? 'run'
+          : 'walk'
+        : heldPlayerItem
+        ? 'carry'
+        : 'idle';
+
       animateLimbs(
         playerRig,
-        playerSpeedRatio > 0.05 ? (playerSpeedRatio > 0.8 ? 'run' : 'walk') : 'idle',
+        playerAnimState,
         playerSpeedRatio,
         playerWalkPhase,
         elapsed,
         dt
       );
+
+      // Apply 2-bone analytical arm IK overlay for Player Pickup / Carry / Barista / Handover
+      if (iWorld) {
+        const usesTwoHands = heldPlayerItem
+          ? GRIP_PROFILES[heldPlayerItem.gripType].usesTwoHands
+          : false;
+        const activeClip =
+          iWorld.player.fsmState === 'Interacting'
+            ? iWorld.player.activeAnimation
+            : heldPlayerItem
+            ? usesTwoHands
+              ? 'CarryTwoHands'
+              : 'CarryOneHand'
+            : '';
+        applyInteractionArmPose(
+          playerRig.primary,
+          activeClip,
+          iWorld.player.actionProgress01,
+          usesTwoHands,
+          dt,
+          elapsed
+        );
+      }
+
+      // Render InteractionWorld Doors, Spills, Crates, Service Customers & Physical Items
+      if (iWorld) {
+        for (const door of Object.values(iWorld.doors)) {
+          let dMesh = iDoorMeshes.get(door.doorId);
+          if (!dMesh) {
+            dMesh = buildHingedDoorMesh(1.18);
+            dMesh.position.set(door.x, door.y, door.z);
+            interactionPropsRoot.add(dMesh);
+            iDoorMeshes.set(door.doorId, dMesh);
+          }
+          dMesh.rotation.y = door.currentYaw;
+        }
+
+        for (const sp of Object.values(iWorld.spills)) {
+          let sMesh = iSpillMeshes.get(sp.spillId);
+          if (!sp.cleaned && !sMesh) {
+            sMesh = buildSpillDecalMesh();
+            sMesh.position.set(sp.x, 0.01, sp.z);
+            interactionPropsRoot.add(sMesh);
+            iSpillMeshes.set(sp.spillId, sMesh);
+          } else if (sp.cleaned && sMesh) {
+            interactionPropsRoot.remove(sMesh);
+            disposeInteractionObj(sMesh);
+            iSpillMeshes.delete(sp.spillId);
+          }
+        }
+
+        for (const crate of Object.values(iWorld.storageCrates)) {
+          let cMesh = iCrateMeshes.get(crate.crateId);
+          if (!cMesh && crate.remainingPacks > 0) {
+            cMesh = buildStorageCrateMesh(crate.ingredientId === 'ing_robusta' ? 0x6b4226 : 0x4b93c8);
+            cMesh.position.set(crate.x, crate.y, crate.z);
+            interactionPropsRoot.add(cMesh);
+            iCrateMeshes.set(crate.crateId, cMesh);
+          } else if (cMesh) {
+            cMesh.visible = crate.remainingPacks > 0;
+          }
+        }
+
+        for (const cust of Object.values(iWorld.customers)) {
+          let rig = iServiceCustomerRigs.get(cust.customerId);
+          if (!rig) {
+            rig = buildCharacterActorRig(
+              `svc_city_${cust.customerId}`,
+              cust.archetypeId,
+              cafeTextures.contactShadow,
+              !isSoftwareGl
+            );
+            rig.root.position.set(cust.x, 0, cust.z);
+            rig.root.rotation.y = cust.facingY;
+            interactionPropsRoot.add(rig.root);
+            iServiceCustomerRigs.set(cust.customerId, rig);
+          }
+          rig.root.position.set(cust.x, 0, cust.z);
+          rig.root.rotation.y = cust.facingY;
+          const isWalk =
+            cust.serviceState === 'Entering' ||
+            cust.serviceState === 'WalkingToQueue' ||
+            cust.serviceState === 'WalkingToSeat' ||
+            cust.serviceState === 'Leaving' ||
+            cust.serviceState === 'QueueTimeout';
+          const animSt: NPCAnimationState =
+            cust.serviceState === 'SeatedSipping'
+              ? cust.sipDuration > 0
+                ? 'drink'
+                : 'sit'
+              : isWalk
+              ? 'walk'
+              : cust.heldItemId
+              ? 'carry'
+              : 'idle';
+          animateLimbs(rig, animSt, isWalk ? 0.65 : 0, cust.walkCycle, elapsed, dt);
+          if (cust.sipDuration > 0 || cust.heldItemId || cust.animationName === 'PayTapCard' || cust.animationName === 'PayHandCash' || cust.animationName === 'ReceiveDrink' || cust.animationName === 'WaveGoodbye') {
+            applyInteractionArmPose(
+              rig.primary,
+              cust.sipDuration > 0 ? 'SipDrink' : cust.heldItemId ? 'CarryOneHand' : cust.animationName,
+              cust.sipDuration > 0 ? 1 - cust.sipDuration : 0.5,
+              false,
+              dt,
+              elapsed
+            );
+          }
+          updateFaceExpression(rig.primary.face, cust.expression, dt, elapsed);
+        }
+        for (const [cid, rig] of iServiceCustomerRigs.entries()) {
+          if (!iWorld.customers[cid]) {
+            interactionPropsRoot.remove(rig.root);
+            disposeInteractionObj(rig.root);
+            iServiceCustomerRigs.delete(cid);
+          }
+        }
+
+        for (const item of Object.values(iWorld.items)) {
+          if (item.state === 'Consumed' || item.state === 'Destroyed') {
+            const ex = iItemMeshes.get(item.itemId);
+            if (ex) {
+              ex.group.parent?.remove(ex.group);
+              disposeInteractionObj(ex.group);
+              iItemMeshes.delete(item.itemId);
+            }
+            continue;
+          }
+          const sig = `${item.kind}:${item.brewStage ?? ''}:${Math.round(item.contentsMl / 35)}:${item.recipeId ?? ''}`;
+          let entry = iItemMeshes.get(item.itemId);
+          if (!entry || entry.sig !== sig) {
+            if (entry) {
+              entry.group.parent?.remove(entry.group);
+              disposeInteractionObj(entry.group);
+            }
+            entry = { group: buildPhysicalItemMesh(item), sig };
+            iItemMeshes.set(item.itemId, entry);
+          }
+
+          if (item.state === 'HeldByPlayer') {
+            if (entry.group.parent !== playerRig.primary.rightHandSocket) {
+              entry.group.parent?.remove(entry.group);
+              playerRig.primary.rightHandSocket.add(entry.group);
+            }
+            const grip = GRIP_PROFILES[item.gripType];
+            entry.group.position.set(...grip.rightSocketOffset);
+            entry.group.rotation.set(...grip.rightSocketRotEuler);
+          } else if (item.state === 'HeldByNPC' && item.ownerActorId && iServiceCustomerRigs.has(item.ownerActorId)) {
+            const ownerRig = iServiceCustomerRigs.get(item.ownerActorId)!;
+            if (entry.group.parent !== ownerRig.primary.rightHandSocket) {
+              entry.group.parent?.remove(entry.group);
+              ownerRig.primary.rightHandSocket.add(entry.group);
+            }
+            const grip = GRIP_PROFILES[item.gripType];
+            entry.group.position.set(...grip.rightSocketOffset);
+            entry.group.rotation.set(...grip.rightSocketRotEuler);
+          } else {
+            if (entry.group.parent !== interactionPropsRoot) {
+              entry.group.parent?.remove(entry.group);
+              interactionPropsRoot.add(entry.group);
+            }
+            entry.group.position.set(item.x, item.y, item.z);
+            entry.group.rotation.set(0, item.rotationY, 0);
+          }
+        }
+      }
 
       // Reconcile dynamically created or removed citizens (newly built housing!)
       for (const cit of Object.values(cityState.citizens)) {
@@ -1296,6 +1728,20 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
           Object.values(cityState.constructedBuildings)
         );
         setNearbyInteractable(nearestInt);
+
+        if (iWorld) {
+          const cands = detectBestCandidates(iWorld, px, pz, playerRig.root.rotation.y, 4);
+          setNearbyCandidates(cands);
+          if (cands[0]) {
+            interactionHighlightRing.visible = true;
+            interactionHighlightRing.position.set(cands[0].x, Math.max(0.03, cands[0].y + 0.02), cands[0].z);
+            const rMat = interactionHighlightRing.material as THREE.MeshBasicMaterial;
+            rMat.color.setHex(cands[0].canExecute ? 0x8a57ea : 0xc84b31);
+          } else {
+            interactionHighlightRing.visible = false;
+          }
+          setInteractionHudTick((t) => (t + 1) % 10000);
+        }
 
         let nearCit: string | null = null;
         let minCitDist = 3.2;
@@ -1594,34 +2040,86 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
       )}
 
       {/* Minimal Top-Left City & Open-World Strip (Solid surface, ZERO backdrop-filter, ZERO pulsing dots) */}
-      <div className="absolute top-3 left-3 z-10 pointer-events-auto bg-[#faf6f0]/96 border border-[#d5c3b9] rounded-xl px-4 py-2.5 shadow-[0_4px_14px_rgba(44,24,16,0.12)] max-w-[600px]">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-on-surface-variant">
-          <span className="font-quicksand font-bold text-sm text-primary whitespace-nowrap">
-            Brew &amp; Dream Town
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className="font-bold text-on-surface tabular-nums whitespace-nowrap">
-            Ngày {cityState.clock.day} · {formatCityClock(cityState.clock.minuteOfDay)}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className="whitespace-nowrap">{weatherLabel}</span>
-          <span aria-hidden="true">·</span>
-          <span className="whitespace-nowrap font-semibold text-secondary">{interiorLabel}</span>
-          <span aria-hidden="true">·</span>
-          <span className="tabular-nums whitespace-nowrap">Khu tải {loadedDistrictCount}/6</span>
+      <div className="absolute top-3 left-3 z-10 pointer-events-auto bg-[#faf6f0]/96 border border-[#d5c3b9] rounded-xl px-4 py-2.5 shadow-[0_4px_14px_rgba(44,24,16,0.12)] max-w-[640px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-on-surface-variant">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-quicksand font-bold text-sm text-primary whitespace-nowrap">
+              Brew &amp; Dream Town
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-bold text-on-surface tabular-nums whitespace-nowrap">
+              Ngày {cityState.clock.day} · {formatCityClock(cityState.clock.minuteOfDay)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="whitespace-nowrap">{weatherLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span className="whitespace-nowrap font-semibold text-secondary">{interiorLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums whitespace-nowrap">Khu tải {loadedDistrictCount}/6</span>
+          </div>
+          <button
+            onClick={() => {
+              const iw = cityState.interactionWorld;
+              if (!iw) return;
+              iw.audioMuted = !iw.audioMuted;
+              if (audioRef.current) audioRef.current.muted = iw.audioMuted;
+              setAudioMuted(iw.audioMuted);
+            }}
+            className="px-2 py-0.5 rounded border border-[#d5c3b9] bg-white text-[11px] font-semibold text-primary cursor-pointer whitespace-nowrap"
+          >
+            {audioMuted ? 'Âm thanh: Tắt (N)' : 'Âm thanh: Bật (N)'}
+          </button>
         </div>
 
         <p className="text-[11px] text-on-surface-variant mt-0.5">
           {cameraMode === 'exploration'
             ? `Khám phá góc nhìn thứ 3 (${
                 cameraStyle === 'spring_arm' ? 'Spring-Arm tránh tường' : 'Chase cố định'
-              }) · WASD/Shift chạy · Kéo xoay · V đổi kiểu · M quản lý · B xây dựng`
+              }) · WASD/Shift chạy · E tương tác · G thả / ESC hủy · V đổi cam · M quản lý · B xây dựng`
             : cameraMode === 'construction'
             ? 'Chế độ Quy Hoạch & Xây Dựng · Bấm chọn lô đất / Click mặt đất đặt công trình · R xoay · B thoát'
             : cameraMode === 'inspection'
             ? 'Chế độ Cận Cảnh Công Trình · Kéo xoay kiểm tra · M quay lại đi dạo'
             : 'Chế độ Quản Lý Thành Phố · Pan/Zoom/Xoay · Bật 5 lớp phân tích · M đi dạo · B xây dựng'}
         </p>
+
+        {/* Live Held Item / Seated / Active Animation Status Strip */}
+        {(() => {
+          void interactionHudTick;
+          const iw = cityState.interactionWorld;
+          if (!iw) return null;
+          const held = iw.player.heldItemId ? iw.items[iw.player.heldItemId] : null;
+          if (!held && !iw.player.seatedPropId && iw.player.fsmState !== 'Interacting') return null;
+          return (
+            <div className="mt-1.5 pt-1.5 border-t border-[#e2d9cb] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-primary">
+                {iw.player.fsmState === 'Interacting'
+                  ? `Đang thao tác (${Math.min(100, Math.round(iw.player.actionProgress01 * 100))}%)`
+                  : iw.player.seatedPropId
+                  ? `Đang ngồi: ${iw.seats[iw.player.seatedPropId]?.label ?? 'Ghế'}`
+                  : `Trên tay: ${held?.label}${held?.brewStage ? ` · ${held.brewStage}` : ''}`}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {held && (
+                  <button
+                    onClick={executeDropOrCancel}
+                    className="px-2 py-0.5 rounded border border-[#d5c3b9] bg-white font-semibold text-on-surface cursor-pointer"
+                  >
+                    Thả vật phẩm (G)
+                  </button>
+                )}
+                {(iw.player.fsmState === 'Interacting' || iw.player.seatedPropId) && (
+                  <button
+                    onClick={executeDropOrCancel}
+                    className="px-2 py-0.5 rounded bg-[#c84b31] text-white font-semibold cursor-pointer"
+                  >
+                    {iw.player.seatedPropId ? 'Đứng dậy (G)' : 'Hủy (ESC)'}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Live Placement Validation Feedback Banner (Construction Mode) */}
         {cameraMode === 'construction' && validationPreview && (
@@ -1679,36 +2177,147 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
           </div>
         )}
 
-        {/* Contextual Door / Interior / Citizen Prompt */}
-        {(nearbyCitizen || nearbyInteractable || activeInteriorId === 'bld_bakery') && (
-          <div className="mt-2 pt-2 border-t border-[#e2d9cb] flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-primary truncate">
-              {nearbyCitizen
-                ? `Gặp gỡ ${nearbyCitizen.name} (${nearbyCitizen.roleLabel})`
-                : nearbyInteractable
-                ? nearbyInteractable.label
-                : 'Đang trong Tiệm Bánh Bơ Pháp'}
-            </span>
-            <div className="flex items-center gap-1.5">
-              {activeInteriorId === 'bld_bakery' && (
-                <button
-                  onClick={exitBakeryInterior}
-                  className="px-2.5 py-1 rounded-lg bg-[#6b4226] hover:bg-[#57341d] text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
-                >
-                  Ra ngoài phố
-                </button>
-              )}
-              {(nearbyCitizen || nearbyInteractable) && (
-                <button
-                  onClick={executeContextualInteract}
-                  className="px-3 py-1 rounded-lg bg-[#8a57ea] hover:bg-[#7543d6] text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
-                >
-                  {nearbyCitizen
-                    ? 'Trò chuyện (E)'
-                    : `${nearbyInteractable?.actionLabel ?? 'Tương tác'} (E)`}
-                </button>
-              )}
+        {/* Contextual Physical Interaction Candidate Prompt + Service Dialogue / POS / Barista Panel */}
+        {(nearbyCandidates[0] || nearbyCitizen || nearbyInteractable || activeInteriorId === 'bld_bakery' || activeInteriorId === 'bld_brew_dream') && (
+          <div className="mt-2 pt-2 border-t border-[#e2d9cb] flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col min-w-0">
+                <span className="text-xs font-semibold text-primary truncate">
+                  {nearbyCandidates[0]
+                    ? `${nearbyCandidates[0].label} (${nearbyCandidates[0].distance.toFixed(1)}m)`
+                    : nearbyCitizen
+                    ? `Gặp gỡ ${nearbyCitizen.name} (${nearbyCitizen.roleLabel})`
+                    : nearbyInteractable
+                    ? nearbyInteractable.label
+                    : activeInteriorId === 'bld_brew_dream'
+                    ? 'Bên trong Brew & Dream · Quầy phục vụ 3D'
+                    : 'Đang trong Tiệm Bánh Bơ Pháp'}
+                </span>
+                {nearbyCandidates[0]?.blockedReason && (
+                  <span className="text-[11px] font-semibold text-[#c84b31]">
+                    {nearbyCandidates[0].blockedReason}
+                  </span>
+                )}
+                {!nearbyCandidates[0]?.blockedReason && interactionNotice && (
+                  <span className="text-[11px] text-on-surface-variant truncate">{interactionNotice}</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {activeInteriorId === 'bld_bakery' && (
+                  <button
+                    onClick={exitBakeryInterior}
+                    className="px-2.5 py-1 rounded-lg bg-[#6b4226] hover:bg-[#57341d] text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
+                  >
+                    Ra ngoài phố
+                  </button>
+                )}
+                {(nearbyCandidates[0] || nearbyCitizen || nearbyInteractable) && (
+                  <button
+                    onClick={executeContextualInteract}
+                    className={`px-3 py-1 rounded-lg text-white text-[11px] font-bold whitespace-nowrap cursor-pointer ${
+                      nearbyCandidates[0] && !nearbyCandidates[0].canExecute
+                        ? 'bg-[#b38e83]'
+                        : 'bg-[#8a57ea] hover:bg-[#7543d6]'
+                    }`}
+                  >
+                    {nearbyCandidates[0]
+                      ? nearbyCandidates[0].actionLabel
+                      : nearbyCitizen
+                      ? 'Trò chuyện (E)'
+                      : `${nearbyInteractable?.actionLabel ?? 'Tương tác'} (E)`}
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* Inline Customer Dialogue, POS Payment & Physical Barista Controls when inside Brew & Dream */}
+            {activeInteriorId === 'bld_brew_dream' && cityState.interactionWorld && (() => {
+              const iw = cityState.interactionWorld;
+              const cbs = buildInteractionCallbacks();
+              const cust =
+                (activeDialogueCustId && iw.customers[activeDialogueCustId]) ||
+                Object.values(iw.customers)[0] ||
+                null;
+              const ord = cust?.orderId ? iw.orders[cust.orderId] : null;
+              return (
+                <div className="bg-[#f3eadc] rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                  {cust && ord ? (
+                    <>
+                      <span className="font-semibold text-[#2c1810]">
+                        #{ord.orderNumber} {cust.displayName} · {ord.drinkName} ({ord.paymentState === 'Paid' ? 'Đã trả' : `${ord.priceVND.toLocaleString('vi-VN')}đ`})
+                      </span>
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {ord.dialogueStage === 'none' && (
+                          <>
+                            <button
+                              onClick={() => {
+                                const r = respondToCustomerDialogue(iw, cust.customerId, 'friendly', cbs);
+                                setInteractionNotice(r.message);
+                                setInteractionHudTick((t) => t + 1);
+                              }}
+                              className="px-2 py-0.5 rounded bg-white border border-[#d5c3b9] font-semibold cursor-pointer"
+                            >
+                              Chào thân thiện
+                            </button>
+                            <button
+                              onClick={() => {
+                                const r = respondToCustomerDialogue(iw, cust.customerId, 'upsell', cbs);
+                                setInteractionNotice(r.message);
+                                setInteractionHudTick((t) => t + 1);
+                              }}
+                              className="px-2 py-0.5 rounded bg-white border border-[#d5c3b9] font-semibold cursor-pointer"
+                            >
+                              Gợi ý (+Tip)
+                            </button>
+                          </>
+                        )}
+                        {ord.paymentState !== 'Paid' && (
+                          {(['Cash', 'Card', 'QR'] as PaymentMethod[]).map((m) => (
+                            <button
+                              key={m}
+                              onClick={() => {
+                                const r = processOrderPayment(iw, ord.orderId, m, cbs);
+                                setInteractionNotice(r.message);
+                                setInteractionHudTick((t) => t + 1);
+                              }}
+                              className="px-2 py-0.5 rounded bg-[#39693b] text-white font-bold cursor-pointer"
+                            >
+                              {m === 'Cash' ? 'Tiền mặt' : m === 'Card' ? 'Thẻ' : 'QR'}
+                            </button>
+                          ))
+                        )}
+                        {ord.paymentState === 'Paid' && ord.orderState !== 'Served' && ord.orderState !== 'Completed' && (
+                          <button
+                            onClick={() => {
+                              const r = handoverDrinkToCustomer(iw, cust.customerId, cbs);
+                              setInteractionNotice(r.reason);
+                              setInteractionHudTick((t) => t + 1);
+                            }}
+                            className="px-2 py-0.5 rounded bg-[#8a57ea] text-white font-bold cursor-pointer"
+                          >
+                            Giao món trên tay
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex items-center justify-between w-full">
+                      <span className="text-on-surface-variant">Quầy dịch vụ Brew &amp; Dream sẵn sàng đón khách.</span>
+                      <button
+                        onClick={() => {
+                          const c = spawnCustomerForService(iw, { simMinute: cityState.clock.minuteOfDay });
+                          if (c) setActiveDialogueCustId(c.customerId);
+                          setInteractionHudTick((t) => t + 1);
+                        }}
+                        className="px-2 py-0.5 rounded bg-[#6b4226] text-white font-semibold cursor-pointer"
+                      >
+                        + Gọi khách vào quán
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -1777,7 +2386,7 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
             </div>
           </div>
 
-          {/* Right Bottom Mobile Action Buttons */}
+          {/* Right Bottom Mobile Contextual Action Buttons (>=48px tap targets, zero clutter) */}
           <div className="absolute bottom-24 right-4 z-20 flex flex-col gap-2">
             <button
               onClick={() => {
@@ -1797,8 +2406,41 @@ export const City3DViewport: React.FC<CityViewportProps> = (props) => {
               className="min-w-[48px] min-h-[48px] px-3.5 rounded-xl bg-[#8a57ea] text-white text-xs font-bold shadow-md cursor-pointer flex items-center justify-center gap-1"
             >
               <span className="material-symbols-outlined text-[18px]">touch_app</span>
-              <span>Tương tác</span>
+              <span>
+                {nearbyCandidates[0]
+                  ? nearbyCandidates[0].primaryAction === 'PickUp'
+                    ? 'Nhặt'
+                    : nearbyCandidates[0].primaryAction === 'Place'
+                    ? 'Đặt'
+                    : nearbyCandidates[0].primaryAction === 'Handover'
+                    ? 'Giao món'
+                    : nearbyCandidates[0].primaryAction === 'OpenDoor' || nearbyCandidates[0].primaryAction === 'CloseDoor'
+                    ? 'Cửa'
+                    : nearbyCandidates[0].primaryAction === 'Sit'
+                    ? 'Ngồi'
+                    : nearbyCandidates[0].primaryAction === 'Stand'
+                    ? 'Đứng dậy'
+                    : 'Tương tác'
+                  : 'Tương tác'}
+              </span>
             </button>
+            {(cityState.interactionWorld?.player.heldItemId ||
+              cityState.interactionWorld?.player.fsmState === 'Interacting' ||
+              cityState.interactionWorld?.player.seatedPropId) && (
+              <button
+                onClick={executeDropOrCancel}
+                className="min-w-[48px] min-h-[48px] px-3.5 rounded-xl bg-[#c84b31] text-white text-xs font-bold shadow-md cursor-pointer flex items-center justify-center gap-1"
+              >
+                <span className="material-symbols-outlined text-[18px]">cancel</span>
+                <span>
+                  {cityState.interactionWorld?.player.fsmState === 'Interacting'
+                    ? 'Hủy'
+                    : cityState.interactionWorld?.player.seatedPropId
+                    ? 'Đứng dậy'
+                    : 'Thả'}
+                </span>
+              </button>
+            )}
           </div>
         </>
       )}

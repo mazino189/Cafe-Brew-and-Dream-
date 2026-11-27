@@ -6,6 +6,7 @@ import { NPC_ARCHETYPES } from '../core/data';
 import { NPCPersonalityModel } from '../core/engines';
 import { buildCafeEnvironment, CafeEnvironmentHandle, SeatAnchor } from './cafeEnvironment';
 import {
+  applyInteractionArmPose,
   ArticulatedHumanRig,
   buildCharacterActorRig,
   buildDrinkProp,
@@ -22,6 +23,33 @@ import {
   ExpressionType,
   InspectedActorInfo,
 } from './types';
+import {
+  createInitialInteractionWorldState,
+  GRIP_PROFILES,
+} from '../interaction/interactionCatalog';
+import {
+  dropHeldItem,
+  executeCandidateInteraction,
+  handoverDrinkToCustomer,
+  operateBaristaStation,
+  processOrderPayment,
+  respondToCustomerDialogue,
+  spawnCustomerForService,
+  stepInteractionWorld,
+} from '../interaction/interactionEngine';
+import { ProceduralInteractionAudio } from '../interaction/proceduralAudio';
+import {
+  buildHingedDoorMesh,
+  buildPhysicalItemMesh,
+  buildSpillDecalMesh,
+  buildStorageCrateMesh,
+} from '../interaction/propMeshes';
+import {
+  ActiveCustomerAgent,
+  InteractionEngineCallbacks,
+  InteractionWorldState,
+  PaymentMethod,
+} from '../interaction/types';
 
 // Pre-allocated math helpers at module scope (zero GC inside animation loop)
 const _vMove = new THREE.Vector3();
@@ -234,6 +262,57 @@ export const Cafe3DScene: React.FC<Cafe3DSceneProps> = (props) => {
   });
 
   const lastHandledServedAtRef = useRef<number | undefined>(undefined);
+  const audioRef = useRef<ProceduralInteractionAudio | null>(null);
+  if (!audioRef.current) {
+    audioRef.current = new ProceduralInteractionAudio();
+  }
+  const fallbackWorldRef = useRef<InteractionWorldState | null>(null);
+  const getWorld = useCallback((): InteractionWorldState => {
+    if (propsRef.current.interactionWorld) return propsRef.current.interactionWorld;
+    if (!fallbackWorldRef.current) {
+      fallbackWorldRef.current = createInitialInteractionWorldState();
+      spawnCustomerForService(fallbackWorldRef.current, { profileId: 'prof_hanh_office', simMinute: 465 });
+    }
+    return fallbackWorldRef.current;
+  }, []);
+
+  const [audioMuted, setAudioMuted] = useState<boolean>(false);
+  const [selectedServiceCustomerId, setSelectedServiceCustomerId] = useState<string | null>(null);
+  const [serviceNotice, setServiceNotice] = useState<string | null>(null);
+  const [serviceHudTick, setServiceHudTick] = useState<number>(0);
+
+  const buildCallbacks = useCallback((): InteractionEngineCallbacks => {
+    const p = propsRef.current;
+    return {
+      getIngredients: () => p.ingredientsRemaining ?? {
+        ing_robusta: 1200,
+        ing_condensed_milk: 420,
+        ing_fresh_milk: 900,
+        ing_egg_cream: 450,
+        ing_peach_tea: 1100,
+        ing_ice: 3200,
+        ing_croissant: 40,
+      },
+      consumeIngredients: (recipeId) => p.onConsumeRecipeIngredients?.(recipeId) ?? true,
+      addIngredientStock: (ingredientId, units) => p.onAddIngredientStock?.(ingredientId, units),
+      addShopRevenueVND: (amountVND, tipVND, description, idempotencyKey) =>
+        p.onRecordServicePayment?.(amountVND, tipVND, description, idempotencyKey) ?? true,
+      recordOrderEvaluation: (order, stars, feedbackQuote) =>
+        p.onRecordServiceEvaluation?.(order, stars, feedbackQuote),
+      getCurrentShift: () => p.currentShift,
+      getCurrentSimMinute: () => p.currentSimMinute ?? 465,
+      onPlayAudio: (cue) => {
+        if (audioRef.current) {
+          audioRef.current.muted = getWorld().audioMuted;
+          audioRef.current.play(cue);
+        }
+      },
+      onNotify: (msg) => {
+        setServiceNotice(msg);
+        p.onNotify?.(msg);
+      },
+    };
+  }, [getWorld]);
 
   // Trigger camera preset glide
   const triggerCameraPreset = useCallback((preset: CameraPresetId) => {
@@ -250,17 +329,22 @@ export const Cafe3DScene: React.FC<Cafe3DSceneProps> = (props) => {
     }
   }, []);
 
-  // Keyboard shortcut 'H' to collapse/expand bottom dock
+  // Keyboard shortcuts: 'H' dock collapse, 'N' mute audio
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'h' || e.key === 'H') {
         setDockCollapsed((c) => !c);
+      } else if (e.key === 'n' || e.key === 'N') {
+        const w = getWorld();
+        w.audioMuted = !w.audioMuted;
+        if (audioRef.current) audioRef.current.muted = w.audioMuted;
+        setAudioMuted(w.audioMuted);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [getWorld]);
 
   // Main Three.js Lifecycle — initialized strictly once
   useEffect(() => {
@@ -341,6 +425,28 @@ export const Cafe3DScene: React.FC<Cafe3DSceneProps> = (props) => {
     // Actor registry
     const actors = new Map<string, RuntimeActor>();
     const occupiedSeatIds = new Set<string>();
+
+    // InteractionWorld 3D Physical Props, Hinged Doors, Spills, Crates & Service Customer Rigs
+    const interactionRoot = new THREE.Group();
+    interactionRoot.name = 'InteractionWorldRoot';
+    scene.add(interactionRoot);
+
+    const itemMeshes = new Map<string, { group: THREE.Group; sig: string }>();
+    const doorMeshes = new Map<string, THREE.Group>();
+    const spillMeshes = new Map<string, THREE.Group>();
+    const crateMeshes = new Map<string, THREE.Group>();
+    const serviceCustomerRigs = new Map<string, CharacterActorRig>();
+
+    const disposeObjectTree = (obj: THREE.Object3D) => {
+      obj.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          const m = child as THREE.Mesh;
+          m.geometry?.dispose();
+          if (Array.isArray(m.material)) m.material.forEach((mt) => mt.dispose());
+          else m.material?.dispose();
+        }
+      });
+    };
 
     const attachDrinkToActor = (actor: RuntimeActor, recipeId: string) => {
       if (actor.rig.heldDrink) {
@@ -594,6 +700,7 @@ export const Cafe3DScene: React.FC<Cafe3DSceneProps> = (props) => {
       raycaster.setFromCamera(_mouseNdc, camera);
       const proxies: THREE.Object3D[] = [];
       for (const a of actors.values()) proxies.push(a.rig.hitProxy);
+      for (const sr of serviceCustomerRigs.values()) proxies.push(sr.hitProxy);
       const hits = raycaster.intersectObjects(proxies, false);
       if (hits.length > 0) {
         return (hits[0].object.userData.actorId as string) ?? null;
@@ -618,6 +725,11 @@ export const Cafe3DScene: React.FC<Cafe3DSceneProps> = (props) => {
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (dist > 7) return; // User was orbiting camera
       const hitId = getHitActorId(e.clientX, e.clientY);
+      if (hitId && hitId.startsWith('svc_')) {
+        const cid = hitId.replace('svc_', '');
+        setSelectedServiceCustomerId(cid);
+        return;
+      }
       if (hitId && actors.has(hitId)) {
         const hitActor = actors.get(hitId)!;
         setSelectedActorId(hitId);
@@ -754,6 +866,177 @@ export const Cafe3DScene: React.FC<Cafe3DSceneProps> = (props) => {
 
       const paused = propsRef.current.isPaused;
       const toRemove: string[] = [];
+
+      // Step authoritative InteractionWorldState (Doors, Customer Queue/Sipping, Items)
+      const iWorld = getWorld();
+      if (!paused) {
+        stepInteractionWorld(iWorld, dt, buildCallbacks());
+      }
+
+      // Sync Doors (local Brew & Dream doors only)
+      for (const door of Object.values(iWorld.doors)) {
+        if (door.buildingId !== 'bld_brew_dream') continue;
+        let dMesh = doorMeshes.get(door.doorId);
+        if (!dMesh) {
+          dMesh = buildHingedDoorMesh(1.18);
+          dMesh.position.set(door.x, door.y, door.z);
+          interactionRoot.add(dMesh);
+          doorMeshes.set(door.doorId, dMesh);
+        }
+        dMesh.rotation.y = door.currentYaw;
+      }
+
+      // Sync Spills
+      for (const sp of Object.values(iWorld.spills)) {
+        let sMesh = spillMeshes.get(sp.spillId);
+        if (!sp.cleaned && !sMesh) {
+          sMesh = buildSpillDecalMesh();
+          sMesh.position.set(sp.x, 0.01, sp.z);
+          interactionRoot.add(sMesh);
+          spillMeshes.set(sp.spillId, sMesh);
+        } else if (sp.cleaned && sMesh) {
+          interactionRoot.remove(sMesh);
+          disposeObjectTree(sMesh);
+          spillMeshes.delete(sp.spillId);
+        }
+      }
+
+      // Sync Storage Crates inside Brew & Dream
+      for (const crate of Object.values(iWorld.storageCrates)) {
+        let cMesh = crateMeshes.get(crate.crateId);
+        if (!cMesh && crate.remainingPacks > 0) {
+          cMesh = buildStorageCrateMesh(crate.ingredientId === 'ing_robusta' ? 0x6b4226 : 0x4b93c8);
+          cMesh.position.set(crate.x, crate.y, crate.z);
+          interactionRoot.add(cMesh);
+          crateMeshes.set(crate.crateId, cMesh);
+        } else if (cMesh) {
+          cMesh.visible = crate.remainingPacks > 0;
+        }
+      }
+
+      // Sync Service Customer Actors (ActiveCustomerAgent) with 2-bone IK poses
+      for (const cust of Object.values(iWorld.customers)) {
+        let rig = serviceCustomerRigs.get(cust.customerId);
+        if (!rig) {
+          rig = buildCharacterActorRig(
+            `svc_${cust.customerId}`,
+            cust.archetypeId,
+            textures.contactShadow,
+            !isSoftwareGl
+          );
+          rig.root.position.set(cust.x, 0, cust.z);
+          rig.root.rotation.y = cust.facingY;
+          scene.add(rig.root);
+          serviceCustomerRigs.set(cust.customerId, rig);
+        }
+        rig.root.position.set(cust.x, 0, cust.z);
+        rig.root.rotation.y = dampAngle(rig.root.rotation.y, cust.facingY, 8, dt);
+
+        const mappedState: ActorBehaviorState =
+          cust.serviceState === 'SeatedSipping'
+            ? 'seated_sipping'
+            : cust.serviceState === 'Entering' ||
+              cust.serviceState === 'WalkingToQueue' ||
+              cust.serviceState === 'WalkingToSeat' ||
+              cust.serviceState === 'Leaving' ||
+              cust.serviceState === 'QueueTimeout'
+            ? 'walking_to_seat'
+            : 'queuing';
+        const seatH = cust.seatPropId && iWorld.seats[cust.seatPropId] ? iWorld.seats[cust.seatPropId].seatHeight : 0.44;
+        animateHumanLimbs(
+          rig.primary,
+          mappedState,
+          cust.expression,
+          cust.walkCycle,
+          cust.sipDuration,
+          seatH,
+          Boolean(cust.heldItemId),
+          dt,
+          elapsed,
+          false
+        );
+        // Apply 2-bone analytical IK for realistic hand gestures / sipping / card pay / receiving
+        const ikAction =
+          cust.sipDuration > 0
+            ? 'SipDrink'
+            : cust.animationName === 'ReceiveDrink' ||
+              cust.animationName === 'PayTapCard' ||
+              cust.animationName === 'PayHandCash' ||
+              cust.animationName === 'WaveGoodbye' ||
+              cust.animationName === 'GreetNod'
+            ? cust.animationName
+            : cust.heldItemId
+            ? 'CarryOneHand'
+            : '';
+        if (ikAction) {
+          applyInteractionArmPose(
+            rig.primary,
+            ikAction,
+            cust.sipDuration > 0 ? 1 - cust.sipDuration : 0.5,
+            false,
+            dt,
+            elapsed
+          );
+        }
+        updateFaceExpression(rig.primary.face, cust.expression, dt, elapsed);
+      }
+      for (const [cid, rig] of serviceCustomerRigs.entries()) {
+        if (!iWorld.customers[cid]) {
+          scene.remove(rig.root);
+          disposeObjectTree(rig.root);
+          serviceCustomerRigs.delete(cid);
+        }
+      }
+
+      // Sync Physical World Items (WorldFree / PlacedOnSurface / HeldByNPC)
+      for (const item of Object.values(iWorld.items)) {
+        if (item.state === 'Consumed' || item.state === 'Destroyed') {
+          const existing = itemMeshes.get(item.itemId);
+          if (existing) {
+            existing.group.parent?.remove(existing.group);
+            disposeObjectTree(existing.group);
+            itemMeshes.delete(item.itemId);
+          }
+          continue;
+        }
+        const sig = `${item.kind}:${item.brewStage ?? ''}:${Math.round(item.contentsMl / 35)}:${item.recipeId ?? ''}`;
+        let entry = itemMeshes.get(item.itemId);
+        if (!entry || entry.sig !== sig) {
+          if (entry) {
+            entry.group.parent?.remove(entry.group);
+            disposeObjectTree(entry.group);
+          }
+          const built = buildPhysicalItemMesh(item);
+          entry = { group: built, sig };
+          itemMeshes.set(item.itemId, entry);
+        }
+
+        if (item.state === 'HeldByNPC' && item.ownerActorId && serviceCustomerRigs.has(item.ownerActorId)) {
+          const ownerRig = serviceCustomerRigs.get(item.ownerActorId)!;
+          if (entry.group.parent !== ownerRig.primary.rightHandSocket) {
+            entry.group.parent?.remove(entry.group);
+            ownerRig.primary.rightHandSocket.add(entry.group);
+          }
+          const grip = GRIP_PROFILES[item.gripType];
+          entry.group.position.set(...grip.rightSocketOffset);
+          entry.group.rotation.set(...grip.rightSocketRotEuler);
+        } else if (item.state === 'WorldFree' || item.state === 'PlacedOnSurface' || item.state === 'Targeted') {
+          if (entry.group.parent !== interactionRoot) {
+            entry.group.parent?.remove(entry.group);
+            interactionRoot.add(entry.group);
+          }
+          entry.group.position.set(item.x, item.y, item.z);
+          entry.group.rotation.set(0, item.rotationY, 0);
+        } else {
+          // Held by player (rendered on counter preview or hidden inside Cafe3DScene since player avatar lives in City3DViewport)
+          if (entry.group.parent !== interactionRoot) {
+            entry.group.parent?.remove(entry.group);
+            interactionRoot.add(entry.group);
+          }
+          entry.group.position.set(-1.35, 1.15, -1.74);
+          entry.group.rotation.set(0, 0, 0);
+        }
+      }
 
       for (const actor of actors.values()) {
         const liveExpr = computeLiveExpression(actor);
@@ -933,6 +1216,7 @@ export const Cafe3DScene: React.FC<Cafe3DSceneProps> = (props) => {
       if (uiSyncAccum >= 0.22) {
         uiSyncAccum = 0;
         publishInspectedSnapshot();
+        setServiceHudTick((t) => (t + 1) % 10000);
       }
 
       if (isSoftwareGl) {
@@ -1007,14 +1291,29 @@ export const Cafe3DScene: React.FC<Cafe3DSceneProps> = (props) => {
       )}
 
       {/* Minimal Top-Left Viewport Title & Navigation Hint (Solid surface, NO backdrop-filter, NO pulsating dots) */}
-      <div className="absolute top-4 left-4 z-10 pointer-events-auto bg-[#faf6f0]/95 border border-[#d5c3b9] rounded-xl px-4 py-2.5 shadow-[0_4px_14px_rgba(44,24,16,0.12)] max-w-[440px]">
-        <div className="flex items-center gap-2 text-xs text-on-surface-variant">
-          <span className="font-quicksand font-bold text-sm text-primary">Không Gian Quán 3D</span>
-          <span aria-hidden="true">·</span>
-          <span className="tabular-nums">{activeActorSummaries.length} vị khách đang có mặt</span>
+      <div className="absolute top-4 left-4 z-10 pointer-events-auto bg-[#faf6f0]/95 border border-[#d5c3b9] rounded-xl px-4 py-2.5 shadow-[0_4px_14px_rgba(44,24,16,0.12)] max-w-[490px]">
+        <div className="flex items-center justify-between gap-2 text-xs text-on-surface-variant">
+          <div className="flex items-center gap-2">
+            <span className="font-quicksand font-bold text-sm text-primary">Không Gian Quán 3D</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{activeActorSummaries.length} khách thường</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{Object.keys(getWorld().customers).length} khách dịch vụ</span>
+          </div>
+          <button
+            onClick={() => {
+              const w = getWorld();
+              w.audioMuted = !w.audioMuted;
+              if (audioRef.current) audioRef.current.muted = w.audioMuted;
+              setAudioMuted(w.audioMuted);
+            }}
+            className="px-2 py-0.5 rounded-md border border-[#d5c3b9] bg-white text-[11px] font-semibold text-primary cursor-pointer whitespace-nowrap"
+          >
+            {audioMuted ? 'Âm thanh: Tắt (N)' : 'Âm thanh: Bật (N)'}
+          </button>
         </div>
         <p className="text-[11px] text-on-surface-variant mt-0.5">
-          Kéo chuột để xoay góc nhìn · Cuộn để thu phóng · Bấm vào nhân vật để xem biểu cảm &amp; phục vụ
+          Kéo chuột xoay góc nhìn · Cuộn thu phóng · Bấm khách để phục vụ, thanh toán POS &amp; pha chế vật lý
         </p>
       </div>
 
@@ -1227,6 +1526,215 @@ export const Cafe3DScene: React.FC<Cafe3DSceneProps> = (props) => {
               Bấm vào bất kỳ nhân vật 3D nào trong quán để xem tâm trạng, biểu cảm và đơn hàng.
             </div>
           )}
+
+          {/* Row 4: Unified Physical Barista Stations, Dialogue, POS Payment & Prop Maintenance Strip */}
+          {(() => {
+            void serviceHudTick;
+            const iWorld = getWorld();
+            const serviceCustomers = Object.values(iWorld.customers);
+            const activeSvcCust: ActiveCustomerAgent | null =
+              (selectedServiceCustomerId && iWorld.customers[selectedServiceCustomerId]) ||
+              serviceCustomers[0] ||
+              null;
+            const activeSvcOrder = activeSvcCust?.orderId ? iWorld.orders[activeSvcCust.orderId] : null;
+            const heldItem = iWorld.player.heldItemId ? iWorld.items[iWorld.player.heldItemId] : null;
+            const dirtySpill = Object.values(iWorld.spills).find((s) => !s.cleaned);
+            const brokenStation = Object.values(iWorld.stations).find(
+              (st) => st.state === 'Error' || st.state === 'MaintenanceRequired' || st.conditionPct < 25
+            );
+            const cbs = buildCallbacks();
+
+            const runStation = (stationId: string) => {
+              const res = operateBaristaStation(iWorld, stationId, cbs, activeSvcOrder?.orderId);
+              setServiceNotice(res.reason);
+              setServiceHudTick((t) => t + 1);
+            };
+
+            const payOrder = (method: PaymentMethod) => {
+              if (!activeSvcOrder) return;
+              const res = processOrderPayment(iWorld, activeSvcOrder.orderId, method, cbs);
+              setServiceNotice(res.message);
+              setServiceHudTick((t) => t + 1);
+            };
+
+            return (
+              <div className="pt-2 border-t border-[#e2d9cb] flex flex-col gap-1.5 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-bold text-primary">Phục vụ Vật Lý 3D:</span>
+                    {serviceCustomers.map((c) => (
+                      <button
+                        key={c.customerId}
+                        onClick={() => setSelectedServiceCustomerId(c.customerId)}
+                        className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                          activeSvcCust?.customerId === c.customerId
+                            ? 'bg-[#8a57ea] text-white'
+                            : 'bg-white border border-[#d5c3b9] text-[#51443d]'
+                        }`}
+                      >
+                        {c.displayName} ({c.serviceState === 'SeatedSipping' ? 'Đang uống' : c.serviceState === 'WaitingDrink' ? 'Chờ món' : 'Quầy'})
+                      </button>
+                    ))}
+                    <button
+                      onClick={() => {
+                        const created = spawnCustomerForService(iWorld, { simMinute: props.currentSimMinute ?? 465 });
+                        if (created) {
+                          setSelectedServiceCustomerId(created.customerId);
+                          setServiceNotice(`${created.displayName} vừa bước vào quán gọi ${iWorld.orders[created.orderId!]?.drinkName}!`);
+                        } else {
+                          setServiceNotice('Hàng đợi tại quầy đã đủ 4 khách.');
+                        }
+                        setServiceHudTick((t) => t + 1);
+                      }}
+                      className="px-2 py-0.5 rounded bg-[#6b4226] text-white font-semibold cursor-pointer"
+                    >
+                      + Khách dịch vụ
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-semibold text-[#51443d]">
+                      Trên tay: <strong className="text-primary">{heldItem ? heldItem.label : 'Tay không'}</strong>
+                    </span>
+                    {heldItem && (
+                      <button
+                        onClick={() => {
+                          const res = dropHeldItem(iWorld, 0, -1.2, 0, cbs);
+                          setServiceNotice(res.reason);
+                          setServiceHudTick((t) => t + 1);
+                        }}
+                        className="px-2 py-0.5 rounded border border-[#d5c3b9] bg-white font-semibold text-on-surface cursor-pointer"
+                      >
+                        Đặt xuống
+                      </button>
+                    )}
+                    {dirtySpill && (
+                      <button
+                        onClick={() => {
+                          const res = executeCandidateInteraction(
+                            iWorld,
+                            {
+                              id: dirtySpill.spillId,
+                              category: 'CleaningTool',
+                              label: dirtySpill.label,
+                              primaryAction: 'Clean',
+                              actionLabel: 'Lau sạch sàn',
+                              x: dirtySpill.x,
+                              y: 0,
+                              z: dirtySpill.z,
+                              distance: 0.5,
+                              priorityScore: 90,
+                              canExecute: true,
+                              blockedReason: null,
+                              keyHint: 'E',
+                            },
+                            cbs
+                          );
+                          setServiceNotice(res.message);
+                          setServiceHudTick((t) => t + 1);
+                        }}
+                        className="px-2 py-0.5 rounded bg-[#3b6ea5] text-white font-semibold cursor-pointer"
+                      >
+                        Lau vết cà phê
+                      </button>
+                    )}
+                    {brokenStation && (
+                      <button
+                        onClick={() => {
+                          brokenStation.conditionPct = 100;
+                          brokenStation.state = 'Ready';
+                          brokenStation.errorReason = null;
+                          cbs.onPlayAudio?.('repair_wrench');
+                          setServiceNotice(`Đã sửa chữa ${brokenStation.label} về 100%.`);
+                          setServiceHudTick((t) => t + 1);
+                        }}
+                        className="px-2 py-0.5 rounded bg-[#c84b31] text-white font-semibold cursor-pointer"
+                      >
+                        Bảo trì {brokenStation.label}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {activeSvcCust && activeSvcOrder && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-[#f3eadc] rounded-xl px-2.5 py-1.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-primary">
+                        #{activeSvcOrder.orderNumber} · {activeSvcCust.displayName} ({activeSvcCust.occupationLabel})
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-[#6b4226]">{activeSvcOrder.drinkName}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums font-semibold">
+                        {activeSvcOrder.priceVND.toLocaleString('vi-VN')}đ ({activeSvcOrder.paymentState === 'Paid' ? 'Đã trả' : 'Chưa thanh toán'})
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {activeSvcOrder.dialogueStage === 'none' && (
+                        <>
+                          <button
+                            onClick={() => {
+                              const r = respondToCustomerDialogue(iWorld, activeSvcCust.customerId, 'friendly', cbs);
+                              setServiceNotice(r.message);
+                              setServiceHudTick((t) => t + 1);
+                            }}
+                            className="px-2 py-0.5 rounded bg-white border border-[#d5c3b9] font-semibold cursor-pointer"
+                          >
+                            Chào thân thiện
+                          </button>
+                          <button
+                            onClick={() => {
+                              const r = respondToCustomerDialogue(iWorld, activeSvcCust.customerId, 'upsell', cbs);
+                              setServiceNotice(r.message);
+                              setServiceHudTick((t) => t + 1);
+                            }}
+                            className="px-2 py-0.5 rounded bg-white border border-[#d5c3b9] font-semibold cursor-pointer"
+                          >
+                            Gợi ý vị chuẩn
+                          </button>
+                        </>
+                      )}
+
+                      {activeSvcOrder.paymentState !== 'Paid' && (
+                        <>
+                          <button onClick={() => payOrder('Cash')} className="px-2 py-0.5 rounded bg-[#39693b] text-white font-bold cursor-pointer">Thu Tiền mặt</button>
+                          <button onClick={() => payOrder('Card')} className="px-2 py-0.5 rounded bg-[#39693b] text-white font-bold cursor-pointer">Quẹt thẻ</button>
+                          <button onClick={() => payOrder('QR')} className="px-2 py-0.5 rounded bg-[#39693b] text-white font-bold cursor-pointer">VietQR</button>
+                        </>
+                      )}
+
+                      {activeSvcOrder.paymentState === 'Paid' && activeSvcOrder.orderState !== 'Served' && activeSvcOrder.orderState !== 'Completed' && (
+                        <>
+                          <button onClick={() => runStation('stn_cup_stack')} className="px-2 py-0.5 rounded bg-white border border-[#d5c3b9] font-semibold cursor-pointer">1. Lấy ly</button>
+                          <button onClick={() => runStation('stn_grinder')} className="px-2 py-0.5 rounded bg-white border border-[#d5c3b9] font-semibold cursor-pointer">2. Xay hạt</button>
+                          <button onClick={() => runStation('stn_espresso')} className="px-2 py-0.5 rounded bg-white border border-[#d5c3b9] font-semibold cursor-pointer">3. Chiết xuất</button>
+                          <button onClick={() => runStation('stn_milk_steamer')} className="px-2 py-0.5 rounded bg-white border border-[#d5c3b9] font-semibold cursor-pointer">4. Đánh sữa</button>
+                          <button onClick={() => runStation('stn_syrup_rack')} className="px-2 py-0.5 rounded bg-white border border-[#d5c3b9] font-semibold cursor-pointer">5. Hoàn tất</button>
+                          <button
+                            onClick={() => {
+                              const res = handoverDrinkToCustomer(iWorld, activeSvcCust.customerId, cbs);
+                              setServiceNotice(res.reason);
+                              setServiceHudTick((t) => t + 1);
+                            }}
+                            className="px-2.5 py-0.5 rounded bg-[#8a57ea] text-white font-bold cursor-pointer"
+                          >
+                            Giao món
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {serviceNotice && (
+                  <p className="text-[11px] font-medium text-[#51443d] truncate">
+                    {serviceNotice}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>

@@ -1,0 +1,1173 @@
+# MASTER PROMPT 16 — BREW & DREAM REALISTIC INTERACTION & NPC SERVICE SYSTEM
+
+## 1. ROLE
+
+You are a Senior Unity Gameplay Engineer, Character Interaction Designer, Animation Systems Engineer, NPC AI Engineer and Simulation Gameplay Architect.
+
+Your task is to develop a detailed, responsive and believable interaction system for the existing Brew & Dream game.
+
+The player must be able to interact naturally with:
+- Objects.
+- Furniture.
+- Coffee equipment.
+- Ingredients.
+- Food and drinks.
+- Shop counters.
+- Customers.
+- Employees.
+- Other citizens.
+- Doors.
+- Storage.
+- Cash registers.
+- Tables and chairs.
+- City environment objects.
+
+The interaction must be based on actual game states, physical object locations, character animations and contextual conditions.
+
+Do not create interactions that only change UI text without affecting the actual gameplay world.
+
+## 2. NON-NEGOTIABLE PROJECT RULES
+
+1. Continue the existing project.
+2. Do not rebuild the game from scratch.
+3. Audit existing scripts, prefabs, animations and interaction systems before implementation.
+4. Preserve the current Brew & Dream interface and gameplay systems.
+5. Reuse existing NPCs, objects and animations when possible.
+6. Do not create duplicate interaction, inventory, customer queue or coffee production systems.
+7. Unity is the primary engine.
+8. Support PC and Mobile.
+9. All interactions must have clear states, validation and recovery behavior.
+10. Never claim an animation or interaction is implemented unless it has actually been tested.
+
+## 3. PHASE 0 — EXISTING PROJECT AUDIT
+
+Inspect:
+
+- Player Controller.
+- Camera Controller.
+- Interaction System.
+- Input System.
+- Inventory.
+- Item Data.
+- Object Prefabs.
+- Character Skeletons.
+- Animator Controllers.
+- Animation Clips.
+- IK Rig.
+- NPC AI.
+- NPC Navigation.
+- Customer Queue.
+- Coffee Workflow.
+- POS System.
+- Order System.
+- Product Catalog.
+- Audio.
+- Save/Load.
+
+Create:
+
+INTERACTION_SYSTEM_AUDIT.md
+PLAYER_ITEM_HANDLING_AUDIT.md
+NPC_SERVICE_SYSTEM_AUDIT.md
+ANIMATION_ASSET_AUDIT.md
+INTERACTION_IMPLEMENTATION_ROADMAP.md
+
+For every existing feature, record:
+- Current implementation.
+- Dependencies.
+- Reusable components.
+- Missing functionality.
+- Known defects.
+- Verification status.
+
+Do not replace existing systems before understanding their dependencies.
+
+## 4. PHASE 1 — UNIVERSAL INTERACTION ARCHITECTURE
+
+Create one unified interaction framework.
+
+Core logical responsibilities:
+
+- InteractionManager.
+- InteractionDetector.
+- InteractableObject.
+- InteractionValidator.
+- InteractionExecutor.
+- InteractionTarget.
+- InteractionAnimationController.
+- InteractionFeedback.
+- InteractionReservationSystem.
+
+These are architectural responsibilities, not mandatory separate MonoBehaviours.
+
+Each interactable object must define:
+
+- Stable Object ID.
+- Interaction Type.
+- Interaction Range.
+- Interaction Point.
+- Required Conditions.
+- Interaction Duration.
+- Animation Profile.
+- Interaction Result.
+- Interruption Rules.
+
+Interaction categories:
+
+A. Pick Up.
+B. Put Down.
+C. Use.
+D. Open.
+E. Close.
+F. Sit.
+G. Stand.
+H. Talk.
+I. Order.
+J. Pay.
+K. Receive.
+L. Give.
+M. Operate.
+N. Inspect.
+O. Carry.
+P. Drop.
+Q. Clean.
+R. Repair.
+
+Use data-driven definitions where appropriate.
+
+Avoid implementing each object as an entirely unrelated system.
+
+## 5. PHASE 2 — CONTEXTUAL INTERACTION DETECTION
+
+When the player looks at or approaches an interactable object:
+
+1. Detect candidate object.
+2. Check distance.
+3. Check viewing direction when relevant.
+4. Check obstruction.
+5. Check interaction availability.
+6. Check player state.
+7. Display the correct interaction prompt.
+
+Example:
+
+Looking at a coffee cup:
+
+"Nhấn E — Nhặt cốc"
+
+Looking at a chair:
+
+"Nhấn E — Ngồi"
+
+Looking at a coffee machine:
+
+"Nhấn E — Sử dụng máy pha"
+
+Looking at an NPC:
+
+"Nhấn E — Trò chuyện"
+
+Looking at a customer at the counter:
+
+"Nhấn E — Tiếp nhận đơn"
+
+Prompts must change according to object state.
+
+Examples:
+
+- An occupied chair cannot display an available seating action.
+- An empty cup can be picked up.
+- A cup already held cannot be picked up again.
+- A locked door cannot display an available open action.
+- An NPC already in another interaction may be unavailable.
+
+Support:
+- Keyboard and mouse.
+- Mobile touch interaction.
+- Gamepad if supported.
+
+## 6. PHASE 3 — REALISTIC ITEM PICKUP SYSTEM
+
+Implement a physical item handling system.
+
+Player actions:
+
+- Look at item.
+- Approach item.
+- Select item.
+- Reach toward item.
+- Pick up item.
+- Attach item to hand.
+- Carry item.
+- Rotate or inspect item if supported.
+- Put item down.
+- Place item on a valid surface.
+- Drop item where permitted.
+
+Item states:
+
+- World.
+- Reserved.
+- Being Picked Up.
+- Held.
+- Being Placed.
+- Placed.
+- Dropped.
+- Consumed.
+- Destroyed.
+
+Important:
+
+The item must have one authoritative ownership state.
+
+Never allow:
+- Duplicate objects.
+- Multiple characters holding the same item.
+- An item remaining on a table after being picked up.
+- An item floating at the wrong hand position.
+- An item teleporting to an unrelated location.
+- Inventory count changing without a corresponding item state update.
+
+Use hand attachment points and appropriate transforms.
+
+Support different grip profiles:
+- One-handed.
+- Two-handed.
+- Cup Grip.
+- Plate Grip.
+- Bottle Grip.
+- Tool Grip.
+- Small Object Grip.
+
+Use animation events or an equivalent reliable synchronization method for the actual pickup and release moments.
+
+Do not attach the object before the character's hand reaches the correct position.
+
+## 7. PHASE 4 — HAND IK & OBJECT ALIGNMENT
+
+Use Unity Animation Rigging or the existing compatible rig system if available.
+
+Implement:
+
+- Left Hand IK.
+- Right Hand IK.
+- Hand Target.
+- Elbow Hint.
+- Grip Offset.
+- Item Rotation Offset.
+- Hand Reach.
+- Release Timing.
+
+The hand must align with the actual object.
+
+Different object shapes require different grip positions.
+
+Examples:
+
+Coffee Cup:
+- Hand grips the handle or cup body.
+- Cup remains upright.
+- Drinking animation tilts the cup appropriately.
+
+Plate:
+- Hand supports the bottom.
+- Plate remains reasonably horizontal.
+
+Bottle:
+- Hand grips the bottle body.
+- Pouring animation rotates the bottle.
+
+Tray:
+- Character uses the appropriate hand configuration.
+- Items remain attached to the tray.
+
+Do not use one fixed attachment transform for every item.
+
+If a suitable animation or rig is unavailable, implement a documented fallback rather than pretending the interaction is realistic.
+
+## 8. PHASE 5 — PUT DOWN & SURFACE PLACEMENT
+
+The player must be able to place held objects on:
+
+- Tables.
+- Counters.
+- Shelves.
+- Trays.
+- Storage Areas.
+- Designated Interaction Points.
+
+Placement process:
+
+1. Detect valid surface.
+2. Calculate placement position.
+3. Validate surface.
+4. Check collision.
+5. Check occupancy.
+6. Align item.
+7. Play placement animation.
+8. Release item.
+9. Update object state.
+10. Register the new location.
+
+Items should not:
+- Sink into surfaces.
+- Float above surfaces.
+- Overlap other objects.
+- Disappear after release.
+- Change ownership incorrectly.
+
+Support surface-specific placement offsets.
+
+Use stable placement data for saving and restoring object positions.
+
+## 9. PHASE 6 — PLAYER HANDS & HELD OBJECT STATES
+
+Create a coherent held-item state.
+
+Examples:
+
+- Empty Hands.
+- Holding Cup.
+- Holding Plate.
+- Holding Bottle.
+- Holding Tray.
+- Holding Ingredients.
+- Holding Cleaning Tool.
+
+Held objects must affect available interactions.
+
+Examples:
+
+If holding a cup:
+- Cannot pick up another cup.
+- Can place the cup.
+- Can drink from the cup if it contains a valid drink.
+- Can hand the cup to another character if a valid handover interaction exists.
+
+If holding a tray:
+- Use tray-carrying animation.
+- Restrict certain interactions.
+- Support placing or delivering the tray.
+
+Do not allow impossible simultaneous hand occupancy.
+
+## 10. PHASE 7 — CUSTOMER ORDERING SYSTEM
+
+Implement a complete customer ordering process.
+
+Customer flow:
+
+1. Customer enters the coffee shop.
+2. Customer finds the entrance.
+3. Customer joins the queue.
+4. Customer waits at the correct queue position.
+5. Customer approaches the counter.
+6. Customer greets the barista.
+7. Customer views or chooses a product.
+8. Customer communicates the order.
+9. Player confirms the order.
+10. Order is registered.
+11. Customer waits for preparation.
+12. Customer receives payment confirmation.
+13. Customer receives the completed drink.
+14. Customer leaves or sits down.
+
+Support:
+- Multiple customers.
+- Queue positions.
+- Queue reservations.
+- Order timeouts.
+- Customer patience.
+- Order cancellation.
+- Product availability.
+- Customization.
+
+Do not let multiple customers occupy the same service point.
+
+The queue must update correctly when:
+- A customer leaves.
+- An order is canceled.
+- The customer moves to the counter.
+- The service point becomes unavailable.
+
+## 11. PHASE 8 — DETAILED PLAYER ORDERING INTERACTION
+
+The player must be able to interact with the customer instead of simply clicking an abstract order button.
+
+Example sequence:
+
+A customer arrives.
+
+The customer looks toward the player.
+
+The customer gives an appropriate greeting animation.
+
+The player initiates the ordering interaction.
+
+An order interface opens.
+
+The customer can request:
+- Espresso.
+- Americano.
+- Latte.
+- Cappuccino.
+- Tea.
+- Other products available in the catalog.
+
+The player selects or confirms the requested product.
+
+The NPC reacts appropriately.
+
+After confirmation:
+- Create an actual order.
+- Generate an Order ID.
+- Assign preparation priority.
+- Record customization.
+- Calculate the correct price.
+- Update order status.
+
+The customer must not receive an imaginary product that has not been prepared.
+
+## 12. PHASE 9 — PAYMENT & POS INTERACTION
+
+Integrate with the existing POS.
+
+Support:
+
+- Cash.
+- Card.
+- Other supported payment types.
+
+Interaction flow:
+
+1. Present order total.
+2. Show payment method.
+3. Player selects payment method.
+4. Validate customer payment.
+5. Commit transaction.
+6. Update cash register or payment record.
+7. Update business revenue.
+8. Update order payment state.
+
+Prevent duplicate payments.
+
+If payment fails:
+- Keep the order in an appropriate unpaid state.
+- Provide a clear message.
+- Allow retry or cancellation according to business rules.
+
+Do not generate revenue merely because the player clicked a payment button.
+
+## 13. PHASE 10 — BARISTA WORKFLOW
+
+Build an actual coffee preparation workflow.
+
+Possible process:
+
+1. Receive order.
+2. Inspect order.
+3. Select correct cup.
+4. Place cup in the appropriate station.
+5. Obtain coffee beans or ground coffee.
+6. Operate grinder if required.
+7. Prepare espresso machine.
+8. Extract espresso.
+9. Steam milk when required.
+10. Pour milk.
+11. Add syrup or other ingredients.
+12. Complete drink.
+13. Place drink on pickup counter.
+14. Mark order ready.
+
+Every action must change actual item or machine state.
+
+Machine states:
+
+- Idle.
+- Preparing.
+- Grinding.
+- Brewing.
+- Steaming.
+- Pouring.
+- Cleaning.
+- Error.
+- Out of Resources.
+
+Only implement machine operations supported by actual gameplay and assets.
+
+Support interruptions and resource shortages.
+
+## 14. PHASE 11 — CUSTOMER DRINK RECEIVING
+
+Implement a realistic serving process.
+
+When an order is ready:
+
+1. Notify the customer.
+2. Customer approaches the pickup point.
+3. Customer waits for availability.
+4. Player picks up the correct completed drink.
+5. Player moves to the customer.
+6. Player initiates handover.
+7. Player and NPC perform matching animations.
+8. Drink transfers ownership at the correct animation moment.
+9. Order status becomes Served.
+10. Customer reacts.
+11. Customer may sit, drink or leave.
+
+Handover requirements:
+
+- Correct item.
+- Correct customer.
+- Correct order ID.
+- Correct hand alignment.
+- Correct transfer timing.
+- No duplicate drinks.
+- No lost items.
+
+The customer must not receive another customer's order.
+
+If the drink is not ready, the handover must be rejected.
+
+## 15. PHASE 12 — CUSTOMER SITTING & DRINKING
+
+After receiving a drink, a customer may:
+
+- Find an available seat.
+- Walk to the seat.
+- Align with the chair.
+- Turn toward the correct direction.
+- Sit down.
+- Place the cup on the table.
+- Pick the cup up.
+- Drink.
+- Put the cup down.
+- Talk to companions.
+- Finish the drink.
+- Leave the shop.
+
+Seat reservations must prevent conflicts.
+
+The drinking animation must only run when the NPC actually owns or holds a valid drink.
+
+The drink's contents and remaining quantity must be tracked.
+
+Do not play infinite drinking animations with an unchanged cup.
+
+## 16. PHASE 13 — NPC DIVERSITY SYSTEM
+
+Increase the diversity of citizens and customers.
+
+Create configurable archetypes:
+
+### Age and Life Stage
+- Children, if supported by the game's rating and design.
+- Teenagers.
+- Young Adults.
+- Adults.
+- Middle-aged Citizens.
+- Elderly Citizens.
+
+### Occupations
+- Office Workers.
+- Students.
+- Teachers.
+- Doctors.
+- Shop Owners.
+- Delivery Workers.
+- Baristas.
+- Bakers.
+- Police Officers.
+- Maintenance Workers.
+- Freelancers.
+- Retired Citizens.
+
+### Personalities
+- Friendly.
+- Shy.
+- Energetic.
+- Calm.
+- Impatient.
+- Sociable.
+- Introverted.
+- Curious.
+- Busy.
+- Relaxed.
+
+### Customer Types
+- Regular Customers.
+- First-time Customers.
+- Morning Commuters.
+- Students.
+- Families.
+- Tourists.
+- Business Customers.
+- Elderly Customers.
+- Groups of Friends.
+
+Each NPC must have a configurable profile.
+
+Do not create dozens of unrelated hardcoded character classes.
+
+Use reusable character models, outfit variations, accessories and data-driven profiles.
+
+## 17. PHASE 14 — CONTEXTUAL NPC BEHAVIOR
+
+NPC behavior must reflect the current situation.
+
+Examples:
+
+Busy Customer:
+- Checks time.
+- Has reduced patience.
+- May leave if the wait becomes excessive.
+
+Regular Customer:
+- Recognizes familiar staff where supported.
+- May prefer favorite products.
+- May choose a favorite seat.
+
+First-time Customer:
+- Looks around.
+- Inspects menu.
+- May need additional guidance.
+
+Elderly Customer:
+- Uses an appropriate walking animation if available.
+- May prefer accessible seating.
+- Has appropriate interaction pacing.
+
+Group of Friends:
+- Approaches together.
+- Waits for companions.
+- Orders separately or together according to the supported order system.
+- May sit at the same table.
+
+Family:
+- Travels together.
+- Uses compatible seating.
+- Maintains reasonable group spacing.
+
+Do not use stereotypes as rigid behavior rules.
+
+All profiles should remain configurable.
+
+## 18. PHASE 15 — CONVERSATION & SOCIAL INTERACTION
+
+Build contextual dialogue interactions.
+
+Interaction types:
+
+- Greeting.
+- Ordering.
+- Asking for Information.
+- Small Talk.
+- Compliments.
+- Complaints.
+- Thanking.
+- Apologizing.
+- Farewell.
+
+Dialogue must consider:
+
+- NPC Personality.
+- Familiarity.
+- Relationship.
+- Current Situation.
+- Service Quality.
+- Customer Satisfaction.
+- Recent Events.
+
+Support:
+- Dialogue choices.
+- Character reactions.
+- Facial expressions if available.
+- Gesture animations.
+- Appropriate voice or sound effects if available.
+
+Do not generate arbitrary dialogue that contradicts the current order or world state.
+
+## 19. PHASE 16 — PHYSICAL INTERACTION LIBRARY
+
+Build a reusable animation and interaction library.
+
+Required categories:
+
+### Player
+- Reach.
+- Pick Up.
+- Hold.
+- Put Down.
+- Drop.
+- Open.
+- Close.
+- Push.
+- Pull.
+- Sit.
+- Stand.
+- Drink.
+- Eat.
+- Give.
+- Receive.
+- Point.
+- Wave.
+- Talk.
+- Use Tool.
+- Clean.
+
+### NPC
+- Greeting.
+- Waiting.
+- Ordering.
+- Receiving.
+- Thanking.
+- Drinking.
+- Eating.
+- Talking.
+- Sitting.
+- Standing.
+- Walking.
+- Leaving.
+- Reacting.
+- Complaining.
+- Celebrating.
+
+For every animation, define:
+- Animation ID.
+- Character Rig.
+- Required State.
+- Entry Conditions.
+- Exit Conditions.
+- Duration.
+- Root Motion Policy.
+- IK Targets.
+- Animation Events.
+- Fallback.
+
+Reuse compatible existing animation clips.
+
+If an animation asset is missing, create an asset request instead of reporting it as complete.
+
+## 20. PHASE 17 — INTERACTION STATE MACHINE
+
+Use explicit state transitions.
+
+Example player states:
+
+Idle
+-> Detecting
+-> Approaching
+-> Aligning
+-> Interacting
+-> Holding
+-> Completing
+-> Returning to Idle.
+
+Example item states:
+
+World
+-> Reserved
+-> Picking Up
+-> Held
+-> Placing
+-> Placed.
+
+Example order states:
+
+Created
+-> Confirmed
+-> Paid
+-> Preparing
+-> Ready
+-> Serving
+-> Served
+-> Completed.
+
+Possible exceptional states:
+
+- Cancelled.
+- Rejected.
+- Failed.
+- Refunded.
+
+Validate every transition.
+
+Do not permit invalid state jumps.
+
+Keep authoritative order and item states independent from animation state.
+
+Animation failure must not accidentally create or destroy inventory items.
+
+## 21. PHASE 18 — ANIMATION SYNCHRONIZATION
+
+Animation and gameplay must remain synchronized.
+
+Use:
+- Animation Events.
+- State Machine Behaviours where appropriate.
+- IK.
+- Interaction Timelines where justified.
+- Explicit gameplay callbacks.
+
+Examples:
+
+Pickup:
+- Start reach animation.
+- Reach target.
+- Trigger pickup callback.
+- Transfer item ownership.
+- Close hand.
+- Return to idle.
+
+Handover:
+- Player approaches.
+- NPC prepares receiving pose.
+- Both hands align.
+- Transfer occurs.
+- Both characters finish animation.
+
+Do not rely on arbitrary WaitForSeconds values as the only method of determining critical item transfer timing.
+
+Use safe fallback behavior if animation is interrupted.
+
+## 22. PHASE 19 — INTERACTION FEEDBACK
+
+Every interaction should communicate its result.
+
+Use:
+- Context prompts.
+- Small UI indicators.
+- Object highlights.
+- Sound feedback.
+- Animation reactions.
+- Error messages.
+- Progress indicators when necessary.
+
+Examples:
+
+"Không thể nhặt — Hai tay đang bận."
+
+"Không thể đặt — Bề mặt đang có đồ vật."
+
+"Đơn hàng chưa hoàn thành."
+
+"Khách đang chờ nhận món."
+
+"Không thể phục vụ — Sản phẩm đã hết."
+
+Feedback must be accurate and tied to actual validation results.
+
+## 23. PHASE 20 — AUDIO & ENVIRONMENT FEEDBACK
+
+Integrate contextual sound.
+
+Examples:
+- Cup pickup.
+- Cup placement.
+- Door opening.
+- Espresso machine.
+- Grinder.
+- Milk steaming.
+- Payment.
+- Cash register.
+- Footsteps.
+- Chair movement.
+- Customer greeting.
+- Drink serving.
+
+Avoid playing sound effects for failed interactions.
+
+Use spatial audio where appropriate.
+
+Do not use temporary placeholder audio as verified final assets.
+
+## 24. PHASE 21 — MOBILE & PC CONTROL
+
+PC:
+- E: Interact.
+- Mouse: Look and select.
+- Left Mouse: Confirm or perform contextual action.
+- Right Mouse: Cancel or alternate interaction where appropriate.
+- ESC: Cancel interaction.
+- Configurable key bindings.
+
+Mobile:
+- Interaction button.
+- Pickup button.
+- Place button.
+- Contextual action buttons.
+- Touch camera control.
+- Clear interaction feedback.
+
+Do not overload the screen with too many buttons.
+
+Show only the actions available in the current state.
+
+Use the existing Input System if available.
+
+## 25. PHASE 22 — MULTI-NPC INTERACTION COORDINATION
+
+Support multiple NPCs interacting simultaneously.
+
+Examples:
+- Several customers in a queue.
+- One barista serving.
+- One customer receiving a drink.
+- Two friends talking.
+- Customers sitting and drinking.
+- Employees working at different stations.
+
+Use reservation systems for:
+- Queue positions.
+- Service points.
+- Pickup points.
+- Chairs.
+- Tables.
+- Machines.
+- Shared interaction targets.
+
+Handle conflicts and interruptions.
+
+Never allow two NPCs to own the same exclusive interaction point.
+
+## 26. PHASE 23 — SAVE & PERSISTENCE
+
+Persist:
+- Item State.
+- Item Owner.
+- Item Location.
+- Held Item.
+- Item Contents.
+- Inventory.
+- Orders.
+- Order Status.
+- Payment State.
+- NPC Activity.
+- Customer Relationships.
+- Customer Preferences.
+- Seat Occupancy where necessary.
+- Important Interaction State.
+
+Use stable IDs.
+
+Do not serialize transient Animator or GameObject references as authoritative save data.
+
+Save only recoverable interaction states.
+
+If the game is saved during a handover, restore a valid safe state rather than leaving the object attached to two characters.
+
+Prevent duplicate orders, payments and item transfers after reload.
+
+## 27. PHASE 24 — PERFORMANCE
+
+Optimize:
+- Interaction Detection.
+- Raycasts.
+- Overlap Checks.
+- IK Updates.
+- Animation Updates.
+- NPC Decisions.
+- Reservation Management.
+- Object Pooling.
+
+Use appropriate update intervals and limits.
+
+Do not perform unnecessary scene-wide searches every frame.
+
+Test PC and Mobile separately.
+
+Measure actual:
+- CPU Time.
+- GPU Time.
+- Frame Time.
+- GC Allocations.
+- Active NPC Count.
+- Active IK Rig Count.
+- Interaction Processing Cost.
+
+## 28. PHASE 25 — IMPLEMENTATION CHECKPOINTS
+
+Implement in this order:
+
+Checkpoint 01: Project Audit.
+
+Checkpoint 02: Universal Interaction Framework.
+
+Checkpoint 03: Interaction Detection and Prompts.
+
+Checkpoint 04: Physical Item Pickup.
+
+Checkpoint 05: Holding and Placement.
+
+Checkpoint 06: Hand IK and Alignment.
+
+Checkpoint 07: Customer Queue.
+
+Checkpoint 08: Customer Ordering.
+
+Checkpoint 09: POS and Payment.
+
+Checkpoint 10: Barista Production.
+
+Checkpoint 11: Drink Handover.
+
+Checkpoint 12: Customer Seating and Drinking.
+
+Checkpoint 13: NPC Diversity.
+
+Checkpoint 14: NPC Social Interactions.
+
+Checkpoint 15: Animation and Audio.
+
+Checkpoint 16: Mobile Controls.
+
+Checkpoint 17: Save/Load.
+
+Checkpoint 18: Integration and QA.
+
+Do not implement all checkpoints in one large operation.
+
+Complete one tested vertical slice before expanding.
+
+## 29. REQUIRED FIRST PLAYABLE VERTICAL SLICE
+
+The first implementation must include:
+
+PLAYER:
+- Approach an object.
+- Pick up a physical coffee cup.
+- Hold it with correct hand attachment.
+- Put it on a table.
+- Pick it up again.
+
+CUSTOMER:
+- One NPC enters the shop.
+- Joins the queue.
+- Approaches the counter.
+- Orders a drink.
+- Completes payment.
+
+BARISTA:
+- Receives the actual order.
+- Prepares the drink using existing supported coffee workflow.
+- Places the completed drink at the pickup point.
+
+SERVING:
+- Player picks up the correct drink.
+- Player gives it to the correct customer.
+- Both characters play compatible animations.
+- Item ownership transfers exactly once.
+- Customer receives and consumes the drink.
+- Order becomes Completed.
+
+NPC DIVERSITY:
+- Add at least 5 distinct customer profiles.
+- Use different visual appearances and behavioral parameters.
+- Verify they can participate in the same interaction architecture.
+
+This vertical slice must work end-to-end before adding more complex actions.
+
+## 30. QA TEST MATRIX
+
+Test:
+
+1. Pick up an available cup.
+2. Attempt to pick up an already reserved cup.
+3. Put down a cup on a valid table.
+4. Attempt to place a cup on an occupied surface.
+5. Interrupt a pickup animation.
+6. Interrupt a handover.
+7. Drop an item where permitted.
+8. Attempt to serve an unfinished order.
+9. Serve the wrong customer.
+10. Attempt duplicate payment.
+11. Run multiple customers through the queue.
+12. Run out of a required ingredient.
+13. Attempt to use an unavailable machine.
+14. Reserve a chair with another NPC.
+15. Save while holding an item.
+16. Load while an order is being prepared.
+17. Test all primary interactions on Mobile.
+18. Test with multiple active NPCs.
+19. Test failed navigation recovery.
+20. Test duplicate object and transaction prevention.
+
+## 31. REQUIRED DOCUMENTATION
+
+Create:
+
+INTERACTION_ARCHITECTURE.md
+INTERACTION_STATE_MACHINE.md
+PLAYER_ITEM_HANDLING.md
+ITEM_OWNERSHIP_SYSTEM.md
+HAND_IK_AND_GRIP_PROFILES.md
+SURFACE_PLACEMENT_SYSTEM.md
+CUSTOMER_ORDERING_WORKFLOW.md
+POS_PAYMENT_INTEGRATION.md
+BARISTA_ANIMATION_WORKFLOW.md
+DRINK_HANDOVER_SYSTEM.md
+CUSTOMER_SEATING_AND_DRINKING.md
+NPC_DIVERSITY_SYSTEM.md
+NPC_SOCIAL_INTERACTIONS.md
+INTERACTION_ANIMATION_LIBRARY.md
+INTERACTION_AUDIO_SYSTEM.md
+INTERACTION_SAVE_SYSTEM.md
+INTERACTION_QA_REPORT.md
+
+Update reusable AgentKnowledge and project skills.
+
+## 32. ANTI-FALSE-REPORTING
+
+Use explicit statuses:
+
+- NOT STARTED.
+- PLANNED.
+- IN PROGRESS.
+- IMPLEMENTED.
+- COMPILE PASSED.
+- TEST PASSED.
+- VERIFIED IN EDITOR.
+- VERIFIED IN GAMEPLAY.
+- VERIFIED IN BUILD.
+- BLOCKED.
+- FAILED.
+
+A generated script is not proof of a working interaction.
+
+A placed animation clip is not proof of correct hand alignment.
+
+A UI button is not proof of a completed transaction.
+
+A spawned NPC is not proof of a functional customer.
+
+Provide evidence:
+- Changed file paths.
+- Compilation logs.
+- Test results.
+- Relevant screenshots or gameplay recordings.
+- Actual state transition observations.
+- Known limitations.
+
+Never fabricate test results.
+
+## 33. FINAL EXECUTION INSTRUCTION
+
+Start with Phase 0.
+
+Audit the existing Brew & Dream project.
+
+Then implement the first complete vertical slice.
+
+Prioritize:
+1. Physical object interaction.
+2. Player hand and item alignment.
+3. Customer ordering.
+4. Real payment.
+5. Barista production.
+6. Correct drink handover.
+7. Customer consumption.
+8. NPC diversity.
+
+Do not expand the number of NPCs before the interaction system is reliable.
+
+The final goal is a believable coffee shop where the player feels physically present and every action has a clear cause, animation, result and consequence in the simulation.

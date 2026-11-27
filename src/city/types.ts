@@ -1,4 +1,5 @@
 import { NPCPersonalityModel, ShiftType } from '../core/engines';
+import { CustomerOrderRecord, InteractionWorldState } from '../interaction/types';
 
 export type DistrictId =
   | 'dist_01_coffee'
@@ -778,6 +779,8 @@ export interface CitySimulationState {
   followedNpcId: string | null;
   pendingFocusBuildingId: string | null;
   pendingFocusNpcId: string | null;
+  // Master Prompt 16: Unified Realistic Physical Interaction & NPC Service State
+  interactionWorld: InteractionWorldState;
 }
 
 export interface CafeOrderDispatch {
@@ -791,6 +794,20 @@ export interface CityViewportProps {
   playerCashVND: number;
   recipesCount: number;
   upgradesPurchasedIds: string[];
+  ingredientsRemaining?: Record<string, number>;
+  onConsumeRecipeIngredients?: (recipeId: string) => boolean;
+  onAddIngredientStock?: (ingredientId: string, units: number) => void;
+  onRecordServicePayment?: (
+    amountVND: number,
+    tipVND: number,
+    description: string,
+    idempotencyKey: string
+  ) => boolean;
+  onRecordServiceEvaluation?: (
+    order: CustomerOrderRecord,
+    stars: number,
+    feedbackQuote: string
+  ) => void;
   onPlayerMove: (
     x: number,
     z: number,
